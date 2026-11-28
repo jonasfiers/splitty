@@ -327,6 +327,9 @@ inside that container. Its `location ^~ /api/tiles/` must stay ahead of the site
 `\.png$` static-file rule (that is what the `^~` does) and has its own rate limit, since a
 map view is dozens of tiles and the general `/api/` limit on CT101 would refuse most.
 `X-Cache-Status` (HIT, MISS, REVALIDATED, ...) on a tile response shows the cache working.
+Trip photos (`/api/trips/photos/`, and `/api/follow/<token>/photos/` on the follow
+name) have their own limit on CT101 too (`splitty_photos_limit`, 30 r/s burst 400), as a
+photo grid asks for every thumbnail at once. A rate-limited request gets a 429.
 
 Without the nginx half, tiles still work through the plain `/api/` location on QA, but
 not on production: the static-file rule answers 404. Set up the cache before deploying a
