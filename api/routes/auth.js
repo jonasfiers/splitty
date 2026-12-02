@@ -6,6 +6,7 @@ const authMiddleware = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { userServiceNeo4j, passkeyService, tokenService } = require('../crudService');
 const emailService = require('../emailService');
+const mailThrottle = require('../mailThrottle');
 
 // A short, human label for the device a passkey is created on, from the
 // User-Agent: "iPhone · Safari", "Mac · Chrome", "Android · Chrome"... Only
@@ -40,6 +41,11 @@ const passwordProblem = p =>
     typeof p !== 'string' || p.length < MIN_PASSWORD ? `Password must be at least ${MIN_PASSWORD} characters long`
     : p.length > MAX_PASSWORD ? `Password can be at most ${MAX_PASSWORD} characters long`
     : null;
+
+// Compared against when there is no password to check (no such account, or
+// a passkey-only one), so every failed sign-in costs the same bcrypt time and
+// the answer's timing doesn't tell which addresses have an account.
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 
 const signSession = user => jwt.sign(
     { id: user.id, email: user.email, name: user.name, avatarColor: user.avatarColor ?? null, avatarEmoji: user.avatarEmoji ?? null },
@@ -112,6 +118,7 @@ router.post('/register', authLimiter, async (req, res) => {
         res.status(201).json({ success: true, verificationPending: true });
 
         // Mail after answering, for both paths alike.
+        if (!mailThrottle.toAddress(email)) return; // capped: see mailThrottle.js
         if (exists) {
             emailService.sendAccountExistsEmail(existingUser.email, `${process.env.APP_URL}/login`, `${process.env.APP_URL}/forgot-password`)
                 .catch(err => console.error('[auth] account-exists email failed:', err));
@@ -124,8 +131,10 @@ router.post('/register', authLimiter, async (req, res) => {
             console.error('[auth] verification email failed:', emailErr);
         }
         // A failed notice must never affect the sign-up.
-        emailService.sendSignupNotice(name, email)
-            .catch(err => console.error('[auth] sign-up notice failed:', err));
+        if (mailThrottle.signupNotice()) {
+            emailService.sendSignupNotice(name, email)
+                .catch(err => console.error('[auth] sign-up notice failed:', err));
+        }
     } catch (error) {
         if (res.headersSent) return console.error('[auth] register (after answering):', error);
         serverError(res, 'register', error);
@@ -143,10 +152,9 @@ router.post('/login', authLimiter, async (req, res) => {
         }
 
         const user = await userServiceNeo4j.getUserByEmail(email);
-        if (!user || !user.id) return res.status(401).json({ error: 'Invalid credentials' });
-
-        const valid = await bcrypt.compare(password, user.password);
-        if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+        const hash = user?.id && user.password ? user.password : DUMMY_HASH;
+        const valid = await bcrypt.compare(password, hash);
+        if (!valid || hash === DUMMY_HASH) return res.status(401).json({ error: 'Invalid credentials' });
 
         if (user.emailVerified === false) {
             return res.status(403).json({ error: 'Please verify your email before signing in.', code: 'EMAIL_NOT_VERIFIED' });
@@ -159,17 +167,37 @@ router.post('/login', authLimiter, async (req, res) => {
 });
 
 // VERIFY EMAIL
-router.get('/verify-email', async (req, res) => {
-    const { token } = req.query;
-    if (!token) return res.status(400).json({ error: 'Token required' });
+// Takes the account's password as well as the mailed link (2026-12-02). The
+// link only proves the inbox; the password proves this is the person who
+// signed up. Otherwise someone could sign up with another person's address
+// and their own password, and wait for that person to click the link they
+// were sent (account pre-hijacking). An owner who never chose that password
+// uses "Forgot password" instead: a reset verifies the address too.
+// A wrong password leaves the link usable. Success signs in straight away.
+router.post('/verify-email', authLimiter, async (req, res) => {
+    const { token, password } = req.body;
+    if (typeof token !== 'string' || !token || typeof password !== 'string' || !password) {
+        return res.status(400).json({ error: 'Missing required fields' });
+    }
     try {
-        const t = await tokenService.consume('EmailVerification', token);
+        const t = await tokenService.find('EmailVerification', token);
         if (!t) return res.status(400).json({ error: 'Token invalid or expired' });
+        const found = await userServiceNeo4j.getUserByIdDirect(t.userId);
+        const user = found?.user;
+        if (!user) return res.status(400).json({ error: 'Token invalid or expired' });
+        const full = await userServiceNeo4j.getUserByEmail(user.email);
+        const hash = full?.password || DUMMY_HASH;
+        const valid = await bcrypt.compare(password, hash);
+        if (!valid || hash === DUMMY_HASH) {
+            return res.status(401).json({ error: 'That is not the password this account was created with.', code: 'WRONG_PASSWORD' });
+        }
+        if (!(await tokenService.consume('EmailVerification', token))) {
+            return res.status(400).json({ error: 'Token invalid or expired' });
+        }
         await userServiceNeo4j.verifyEmail(t.userId);
-        res.json({ success: true });
+        res.json({ success: true, token: signSession(full) });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Failed to verify email' });
+        serverError(res, 'verify-email', error, 'Failed to verify email');
     }
 });
 
@@ -217,17 +245,18 @@ router.post('/change-password', authMiddleware, authLimiter, async (req, res) =>
 router.post('/resend-verification', authLimiter, async (req, res) => {
     const email = normEmail(req.body.email);
     if (!email) return res.status(400).json({ error: 'Email required' });
+    // The answer goes out before anything is looked up or mailed, so its
+    // timing says nothing about whether the address has an account.
+    res.json({ success: true });
     try {
         const user = await userServiceNeo4j.getUserByEmail(email);
-        if (user && user.id && user.emailVerified === false) {
+        if (user && user.id && user.emailVerified === false && mailThrottle.toAddress(email)) {
             const verifyToken = await tokenService.create('EmailVerification', { userId: user.id }, 24 * 60 * 60 * 1000);
             const verifyUrl = `${process.env.APP_URL}/verify-email?token=${verifyToken}`;
             await emailService.sendVerificationEmail(user.email, verifyUrl);
         }
-        res.json({ success: true });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Failed to process request' });
+        console.error('[auth] resend-verification (after answering):', error);
     }
 });
 
@@ -387,17 +416,18 @@ router.delete('/passkey/:credentialId', authMiddleware, async (req, res) => {
 router.post('/forgot-password', authLimiter, async (req, res) => {
     const email = normEmail(req.body.email);
     if (!email) return res.status(400).json({ error: 'Email required' });
+    // Answered first: waiting for the mail to go out would make a known
+    // address answer seconds later than an unknown one.
+    res.json({ success: true });
     try {
         const user = await userServiceNeo4j.getUserByEmail(email);
-        if (user && user.id) {
+        if (user && user.id && mailThrottle.toAddress(email)) {
             const token = await tokenService.create('Password', { userId: user.id }, 60 * 60 * 1000);
             const resetUrl = `${process.env.APP_URL}/reset-password?token=${token}`;
             await emailService.sendPasswordResetEmail(user.email, resetUrl);
         }
-        res.json({ success: true });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Failed to process request' });
+        console.error('[auth] forgot-password (after answering):', error);
     }
 });
 
@@ -414,6 +444,9 @@ router.post('/reset-password', authLimiter, async (req, res) => {
         // Signs out every device (whoever may have had the old password).
         const cutoff = Math.floor(Date.now() / 1000);
         await userServiceNeo4j.setPassword(t.userId, hashedPassword, cutoff);
+        // The reset link came through the inbox, so the address is verified
+        // now too: how an owner takes over an account someone else signed up.
+        await userServiceNeo4j.verifyEmail(t.userId);
         authMiddleware.noteSessionCutoff(t.userId, cutoff);
         res.json({ success: true });
     } catch (error) {

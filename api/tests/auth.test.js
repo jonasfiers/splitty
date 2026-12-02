@@ -22,7 +22,7 @@ async function signUp(name) {
     const res = await anon.post('/auth/register', { name, email, password: PASSWORD });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const mail = await mailbox.waitFor(email, /Verify your Splitty email/);
-    const verified = await anon.get(`/auth/verify-email?token=${mailbox.tokenIn(mail, 'verify-email')}`);
+    const verified = await anon.post('/auth/verify-email', { token: mailbox.tokenIn(mail, 'verify-email'), password: PASSWORD });
     assert.equal(verified.status, 200, JSON.stringify(verified.body));
     const login = await anon.post('/auth/login', { email, password: PASSWORD });
     assert.equal(login.status, 200, JSON.stringify(login.body));
@@ -38,8 +38,10 @@ test('sign up, verify through the mailed link, sign in', async () => {
     assert.equal(early.body.code, 'EMAIL_NOT_VERIFIED');
     const mail = await mailbox.waitFor(email, /Verify your Splitty email/);
     const token = mailbox.tokenIn(mail, 'verify-email');
-    assert.equal((await anon.get(`/auth/verify-email?token=${token}`)).status, 200);
-    assert.equal((await anon.get(`/auth/verify-email?token=${token}`)).status, 400, 'a verification link works once');
+    const verified = await anon.post('/auth/verify-email', { token, password: PASSWORD });
+    assert.equal(verified.status, 200);
+    assert.equal((await client(verified.body.token).get('/groups')).status, 200, 'verifying signs you in');
+    assert.equal((await anon.post('/auth/verify-email', { token, password: PASSWORD })).status, 400, 'a verification link works once');
     const login = await anon.post('/auth/login', { email: email.toUpperCase(), password: PASSWORD });
     assert.equal(login.status, 200, 'addresses are case-insensitive');
     assert.equal((await client(login.body.token).get('/groups')).status, 200);
@@ -201,4 +203,48 @@ test('a link mailed before tokens were hashed still works after the API restarts
     assert.equal(records[0].get('h'), hash(token));
     const reset = await client(null).post('/auth/reset-password', { token, password: 'after the upgrade' });
     assert.equal(reset.status, 200, JSON.stringify(reset.body));
+});
+
+// ── 2026-12-02: the "20 ways to hack a vibe-coded app" check ──
+
+test('account pre-hijacking: an account someone else signed up with your address never gets their password', async () => {
+    const email = address('victim');
+    const anon = client(null);
+    // Mallory signs up with the victim's address and her own password.
+    assert.equal((await anon.post('/auth/register', { name: 'Mallory', email, password: 'mallory knows this' })).status, 201);
+    const mail = await mailbox.waitFor(email, /Verify your Splitty email/);
+    const token = mailbox.tokenIn(mail, 'verify-email');
+    // The victim clicks the link: without Mallory's password it does nothing.
+    const wrong = await anon.post('/auth/verify-email', { token, password: PASSWORD });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.body.code, 'WRONG_PASSWORD');
+    assert.equal((await anon.post('/auth/login', { email, password: 'mallory knows this' })).status, 403, 'still unverified: Mallory can not sign in');
+    // The victim takes the account over with a reset, which verifies the address.
+    let sent = mailbox.to(email).length;
+    await anon.post('/auth/forgot-password', { email });
+    const reset = mailbox.tokenIn(await mailbox.waitFor(email, /Reset your Splitty password/, sent), 'reset-password');
+    assert.equal((await anon.post('/auth/reset-password', { token: reset, password: PASSWORD })).status, 200);
+    assert.equal((await anon.post('/auth/login', { email, password: PASSWORD })).status, 200, 'the owner is in');
+    assert.equal((await anon.post('/auth/login', { email, password: 'mallory knows this' })).status, 401, 'Mallory is not');
+    assert.equal((await anon.post('/auth/verify-email', { token, password: 'mallory knows this' })).status, 401, 'nor through the old link');
+});
+
+test('a passkey-only account and an unknown address get the same sign-in answer', async () => {
+    const ann = await signUp('Ann');
+    await run('MATCH (u:User {email: $e}) REMOVE u.password', { e: ann.email.toLowerCase() });
+    const passkeyOnly = await client(null).post('/auth/login', { email: ann.email, password: 'a guess' });
+    const unknown = await client(null).post('/auth/login', { email: address('nobody'), password: 'a guess' });
+    assert.equal(passkeyOnly.status, 401);
+    assert.deepEqual(passkeyOnly, unknown);
+});
+
+test('mail anyone can trigger is capped per address', async () => {
+    const ann = await signUp('Ann'); // 1 mail: the verification
+    const sent = mailbox.to(ann.email).length;
+    for (let i = 0; i < 8; i++) {
+        const res = await client(null, { ip: `10.251.0.${i + 1}` }).post('/auth/forgot-password', { email: ann.email });
+        assert.equal(res.status, 200, 'the same answer, capped or not');
+    }
+    await new Promise(r => setTimeout(r, 1500));
+    assert.equal(mailbox.to(ann.email).length - sent, 4, 'five an hour per address, the verification included');
 });
