@@ -64,7 +64,7 @@ Uploaded tickets live on disk, outside the API's directory (`UPLOAD_DIR`); the g
 
 - **API** — Node.js, Express, Neo4j (`neo4j-driver` + APOC), JWT, WebAuthn, `web-push`, Nodemailer
 - **Web** — React, Vite, React Router, Recharts
-- **Infra** — Nginx, with the API and Neo4j as native systemd services; Docker Compose is kept as a portable self-hosting path (public exposure is left to you — a host-level Cloudflare Tunnel, reverse proxy, etc.)
+- **Infra** — Nginx, with the API and Neo4j as native systemd services
 
 ## Running it
 
@@ -85,22 +85,11 @@ Three settings want local values, on top of the secrets in `.env`:
 
 - `NEO4J_URI=bolt://localhost:7688` in `.env` — where `compose.dev.yaml` puts Neo4j.
 - `RP_ORIGIN=http://localhost:5173` in `.env` — the API builds its CORS allow-list from this, and the Vite dev server's origin has to be on it.
-- `VITE_API_TARGET=http://localhost:3000` in `web/.env.local` — the dev server proxies `/api` to this; the default (`http://api:3000`) assumes the API is a Compose service. It has to live in `web/.env.local` rather than the root `.env`, because Vite reads env files relative to the `web/` workspace.
-
-### Self-hosting with Docker Compose
-
-```bash
-cp .env.example .env   # fill in the values
-docker compose up -d --build
-```
-
-This brings up Neo4j, the API, and an Nginx serving the built frontend on port 80. Nothing above that is set up for you — no TLS, no public hostname. That's intentionally left to whatever you're already using on the host (Cloudflare Tunnel, a reverse proxy, etc.).
-
-Fair warning: this is *not* how the live instance runs, so it gets far less exercise than the native path below. The images pin Node 20 where production is on 24, and they build from `package.json` without the lockfile, so you get a fresh dependency resolution rather than the pinned tree.
+- `VITE_API_TARGET=http://localhost:3000` in `web/.env.local` — the dev server proxies `/api` to this; the default (`http://api:3000`) is a leftover from the Docker setup and does not resolve locally. It has to live in `web/.env.local` rather than the root `.env`, because Vite reads env files relative to the `web/` workspace.
 
 ### How the live instance runs
 
-Not on Docker — it was migrated off Compose to native systemd services on 2026-08-25. The frontend is a plain Vite build, served as static files by Nginx from `/var/www/splitty/` on a reverse-proxy host, which also proxies `/api/` to a second host running `splitty-api.service` (Node 24) and `neo4j.service`.
+As native systemd services (migrated off Docker Compose on 2026-08-25; the Docker files were removed on 2026-12-01). The frontend is a plain Vite build, served as static files by Nginx from `/var/www/splitty/` on a reverse-proxy host, which also proxies `/api/` to a second host running `splitty-api.service` (Node 24) and `neo4j.service`.
 
 Deploys run from a build host:
 

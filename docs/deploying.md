@@ -11,8 +11,8 @@ cd /root/dev/splitty
 ```
 
 Splitty runs natively under systemd. There is no Docker anywhere in this
-homelab; the `compose.yaml` and `Dockerfile`s in this repo are Docker-era
-leftovers and are not part of any deploy.
+homelab; the Docker-era `compose.yaml`, `Dockerfile`s and `web/nginx.conf`
+were removed on 2026-12-01. `compose.dev.yaml` (a local Neo4j for dev) stays.
 
 ## Where things get built, and why
 
