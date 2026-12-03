@@ -10,7 +10,8 @@ import './TripPhotos.css'
 
 // Photos of a trip, from Immich albums linked to it (api/tripPhotos.js). The
 // server passes every image through with a signed link, so Immich itself is
-// never contacted from here.
+// never contacted from here, whether the album is on Jonas's Immich or on
+// another Immich server (whose videos then show as stills only).
 
 // { enabled, albums, photos, reload } for a trip; nothing while offline.
 export function useTripPhotos(tripId, skip = false) {
@@ -292,7 +293,7 @@ export function PhotoViewer({ photos, index, onClose }) {
 }
 
 // Linking and unlinking albums.
-export function AlbumsSheet({ tripId, albums, onChanged, onClose }) {
+export function AlbumsSheet({ tripId, albums, otherServers = false, onChanged, onClose }) {
   const confirm = useConfirm()
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -334,7 +335,7 @@ export function AlbumsSheet({ tripId, albums, onChanged, onClose }) {
               <span className="album-list-text">
                 <strong>{a.name}</strong>
                 <span className={a.error ? 'error-text' : ''}>
-                  {a.error || `${a.count} photo${a.count !== 1 ? 's' : ''}`}{a.addedBy ? ` · added by ${a.addedBy}` : ''}
+                  {a.error || `${a.count} photo${a.count !== 1 ? 's' : ''}`}{a.server ? ` · from ${a.server}` : ''}{a.addedBy ? ` · added by ${a.addedBy}` : ''}
                 </span>
               </span>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => remove(a)}>Remove</button>
@@ -343,7 +344,11 @@ export function AlbumsSheet({ tripId, albums, onChanged, onClose }) {
         </ul>
       )}
       <form onSubmit={add}>
-        <Field label="Add an Immich album" hint="In Immich: open the album › Share › Create link, then paste the link here. Everyone on the trip sees its photos, with where and when they were taken.">
+        <Field
+          label="Add an Immich album"
+          hint={'In Immich: open the album › Share › Create link, then paste the link here. Everyone on the trip sees its photos, with where and when they were taken.' +
+            (otherServers ? ' The album can be on any Immich server: Splitty’s server then fetches the photos from that server, which sees Splitty’s server, not who is looking. Videos from other servers show as a still.' : '')}
+        >
           <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://…/share/…" required />
         </Field>
         {error && <p className="error">{error}</p>}

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 // Public: linked from the sign-in and register pages and from Profile.
 // Keep it true: when Splitty starts storing something new, sending data to a
 // new service, or keeping something longer, update this page and its date.
-const UPDATED = '19 November 2026'
+const UPDATED = '3 December 2026'
 
 export default function PrivacyPage() {
   const { token } = useAuth()
@@ -62,6 +62,7 @@ export default function PrivacyPage() {
           <li><strong>Your browser’s push service</strong>, if you switch on notifications: Google for Chrome and Android, Apple for Safari, Mozilla for Firefox. It carries the notification to your device.</li>
           <li><strong>Place and route search:</strong> when you search for a place, Splitty’s server asks OpenStreetMap’s Nominatim service; when you look for a public-transport route, it asks Transitous. They receive what you searched for (a place name, or the stops and times), not your name, email or IP address.</li>
           <li><strong>Trip photos:</strong> if someone links an Immich photo album to a trip, Splitty’s server reads that album through its shared link and shows its photos to everyone on the trip, with when and where each was taken. Splitty keeps the link, not the photos: they are passed through as they are viewed, and briefly cached by your browser. Removing the album from the trip, or the link in Immich, stops it.</li>
+          <li><strong>Photo albums on someone else’s Immich server:</strong> a trip member can also link an album from another Immich server on the internet, for example a friend’s. Splitty’s server then fetches that album’s photos from that server whenever they are shown, also to people following the trip. Your browser never contacts that server, so it does not get your IP address; it sees Splitty’s server’s address, and that the album’s photos are being looked at, but not by whom. Splitty sends it nothing about you or the trip: only the album’s link and which photos it needs. Whoever runs that server decides what it keeps; Splitty has no say in that.</li>
           <li><strong>Follow-my-trip links:</strong> a trip member can make a link that lets anyone follow the trip without signing in. It shows the trip’s title, the first name of whoever made the link, and what happened up to today: entry names, times and places, and the trip’s photos if the link includes them. Where you stay is shown by town only. It never shows booking references, ticket codes, notes, files, documents, amounts, other members or days still to come. Members see the trip’s links, how often each was opened (counted once a day per visitor, without storing anything about who) and can remove them; a link also stops working 30 days after the trip ends.</li>
           <li><strong>Directions:</strong> if you tap “Navigate here”, your device opens Apple Maps, your map app, or OpenStreetMap with that place.</li>
         </ul>

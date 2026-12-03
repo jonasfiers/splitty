@@ -444,7 +444,7 @@ function TripDetailPage() {
       )}
 
       {showAlbums && (
-        <AlbumsSheet tripId={id} albums={photos.albums} onChanged={photos.reload} onClose={() => setShowAlbums(false)} />
+        <AlbumsSheet tripId={id} albums={photos.albums} otherServers={!!photos.otherServers} onChanged={photos.reload} onClose={() => setShowAlbums(false)} />
       )}
       {viewer && <PhotoViewer photos={viewer.list} index={viewer.index} onClose={() => setViewer(null)} />}
 
