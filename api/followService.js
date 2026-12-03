@@ -284,13 +284,15 @@ async function buildView(token) {
     if (link.photos !== 'none' && started && tripPhotos.enabled()) {
         const all = [];
         const albums = [];
-        for (const album of await tripPhotos.albumsOfTripUnchecked(link.tripId)) {
-            try {
-                const list = (await tripPhotos.photosOf(album)).map(p => ({ ...p, album: album.id }));
-                all.push(...list);
-                albums.push({ cover: tripPhotos.coverOf(album), photos: list });
-            } catch { /* a broken album just has no photos here */ }
-        }
+        // Read side by side: a slow album never holds up the others.
+        const linked = await tripPhotos.albumsOfTripUnchecked(link.tripId);
+        const read = await Promise.allSettled(linked.map(album => tripPhotos.photosOf(album)));
+        linked.forEach((album, i) => {
+            if (read[i].status !== 'fulfilled') return; // a broken album just has no photos here
+            const list = read[i].value.map(p => ({ ...p, album: album.id }));
+            all.push(...list);
+            albums.push({ cover: tripPhotos.coverOf(album), photos: list });
+        });
         photos = pickPhotos(all, link.photos, today);
         cover = pickCover(albums, link.photos, today);
     }

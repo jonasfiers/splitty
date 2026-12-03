@@ -48,6 +48,13 @@ before(async () => {
             HTMLKEY: (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>router login</html>'); },
             REDIRKEY: (req, res) => { res.writeHead(302, { location: `${own.url}/api/shared-links/me?key=OWNKEY` }); res.end(); },
             BOOMKEY: (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
+            // A real-looking album whose months each take 5 s: slower than
+            // the album deadline these tests give the API (2 s).
+            SLOWKEY: (req, res) => {
+                const json = body => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+                if (req.url.startsWith('/api/shared-links/me')) return json({ type: 'ALBUM', album: { id: U(3), albumName: 'Slow', updatedAt: '2026-10-05T10:00:00.000Z', assetCount: 60 } });
+                setTimeout(() => json(req.url.startsWith('/api/timeline/buckets') ? Array.from({ length: 60 }, (_, i) => ({ timeBucket: `2026-${String((i % 12) + 1).padStart(2, '0')}-01T00:00:00.000Z` })) : { id: [] }), 5000);
+            },
         },
         special: {
             // Answers that must never reach the browser (or another server).
@@ -61,6 +68,8 @@ before(async () => {
             IMMICH_URL: own.url,
             IMMICH_PUBLIC_URL: OWN_PUBLIC,
             IMMICH_EXTERNAL: 'off',
+            IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64,203.0.113.7',
+            IMMICH_EXTERNAL_ALBUM_MS: '2000',
             SPLITTY_TEST_IMMICH_HOST: `photos.example.org=127.0.0.1:${ext.port}`,
             NODE_EXTRA_CA_CERTS: certs.caFile,
         },
@@ -134,6 +143,7 @@ test('switched off (the default): links to other servers are refused, stored one
 test('switched on: unsafe links are refused before anything is sent', async () => {
     await restartApi({ IMMICH_EXTERNAL: 'on' });
     assert.match(apiLog(), /TEST HATCH: photos\.example\.org/);
+    assert.match(apiLog(), /other Immich servers on; also refusing this host's own ranges/);
     for (const url of [
         'http://photos.example.org/share/EXTKEY',
         'https://photos.example.org:8443/share/EXTKEY',
@@ -199,7 +209,7 @@ test('its photos: through Splitty only, checked, videos as stills', async () => 
         assert.equal(res.status, 200, url);
         assert.equal(res.headers.get('content-type'), 'image/webp');
         assert.match(res.headers.get('content-security-policy'), /sandbox/);
-        assert.equal(res.headers.get('content-length'), null, 'not passed on: the body is counted instead');
+        assert.equal(res.headers.get('content-length'), String((await res.clone().arrayBuffer()).byteLength), 'the length of what was read in full');
     }
     // The video route of another server's album answers nothing.
     const videoUrl = video.thumb.replace('/thumbnail?', '/video?');
@@ -218,6 +228,33 @@ test('its photos: through Splitty only, checked, videos as stills', async () => 
     assert.equal(followThumb.status, 200);
     assert.equal(followThumb.headers.get('content-type'), 'image/webp');
     assert.ok(!JSON.stringify(view.body).includes('EXTKEY') && !JSON.stringify(view.body).includes('photos.example.org'));
+});
+
+test('a slow album on another server never holds up the trip: deadline, then shown as unavailable', async () => {
+    const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    const trip = (await ann.api.post('/trips', { groupId: g, title: 'Faro', startDate: day(-10), endDate: day(5) })).body.id;
+    assert.equal((await ann.api.post(`/trips/${trip}/albums`, { url: `${OWN_PUBLIC}/share/OWNKEY` })).status, 201);
+    assert.equal((await ann.api.post(`/trips/${trip}/albums`, { url: `${EXT}/share/SLOWKEY` })).status, 201);
+    const slowAsked = () => ext.requests.filter(r => r.query.key === 'SLOWKEY').length;
+    let t = Date.now();
+    const list = await bob.api.get(`/trips/${trip}/photos`);
+    const took = Date.now() - t;
+    assert.ok(took < 4000, `the trip answered after ${took} ms (deadline 2 s)`);
+    assert.deepEqual(list.body.albums.map(a => [a.name, a.count, a.error]), [
+        ['Own album', 2, undefined],
+        ['Slow', 0, 'That Immich server could not be reached, or did not answer like an Immich server.'],
+    ]);
+    // A follow link's viewers do not wait for it either.
+    const link = (await ann.api.post(`/trips/${trip}/follow-links`, { photos: 'all' })).body.link;
+    t = Date.now();
+    const view = await client(null).get(`/follow/${link.token}`);
+    assert.ok(Date.now() - t < 1000, 'the unavailable album is remembered, not tried again at once');
+    assert.equal(view.body.photos.length, 2, 'own Immich photos only');
+    // The read that was cut off asks for no more months (one is under way).
+    const asked = slowAsked();
+    await new Promise(r => setTimeout(r, 6000));
+    assert.ok(slowAsked() <= asked + 1, `${slowAsked() - asked} more requests after the deadline`);
+    assert.match(apiLog(), /photos\.example\.org: album .* not read within 2000 ms/);
 });
 
 test('a redirect, an SVG or an oversized image from the other server is refused', async () => {
@@ -255,6 +292,15 @@ test('switching it off stops all reads at once; own Immich carries on', async ()
     assert.equal(extRequests(), before, 'nothing was sent');
     // Removing it still works while switched off.
     assert.equal((await ann.api.del(`/trips/${tripId}/albums/${extAlbumId}`)).status, 200);
+});
+
+test('without IMMICH_EXTERNAL_DENY other servers stay off, whatever the switch says', async () => {
+    await restartApi({ IMMICH_EXTERNAL: 'on', IMMICH_EXTERNAL_DENY: '' });
+    assert.match(apiLog(), /IMMICH_EXTERNAL_DENY is not set.*stay OFF/);
+    const before = extRequests();
+    assert.equal((await ann.api.get(`/trips/${tripId}/photos`)).body.otherServers, false);
+    assert.equal((await ann.api.post(`/trips/${tripId}/albums`, { url: `${EXT}/share/EXTKEY` })).status, 400);
+    assert.equal(extRequests(), before);
 });
 
 test('a malformed IMMICH_EXTERNAL_DENY keeps other servers off, whatever the switch says', async () => {

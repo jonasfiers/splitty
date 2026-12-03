@@ -146,7 +146,19 @@ const localMoment = (utc, offsetHours) => {
 const BUCKET = /^\d{4}-\d{2}-\d{2}[0-9T:.Z+-]{0,30}$/;
 const inRange = (v, max) => (Number.isFinite(v) && Math.abs(v) <= max ? v : null);
 
-async function fetchPhotos(album) {
+// Another server's album is read within this, all its requests together
+// (the months of a big album are one request each, and a server can make each
+// one slow): IMMICH_EXTERNAL_ALBUM_MS, 2 s to 120 s, 45 s by default. Past
+// it, the album shows as unavailable, and stays so for SLOW_ERROR_TTL_MS
+// before it is tried again.
+const EXTERNAL_ALBUM_MS = (() => {
+    const v = Number(process.env.IMMICH_EXTERNAL_ALBUM_MS);
+    return Number.isInteger(v) && v >= 2_000 && v <= 120_000 ? v : 45_000;
+})();
+const SLOW_ERROR_TTL_MS = 30_000;
+const tooSlow = () => Object.assign(new PhotoError(UNREACHABLE, 502), { cacheMs: SLOW_ERROR_TTL_MS });
+
+async function fetchPhotos(album, deadline = null) {
     const auth = album;
     const strict = Boolean(album.origin);
     const params = { albumId: album.immichAlbumId, order: 'asc' };
@@ -156,6 +168,7 @@ async function fetchPhotos(album) {
     const photos = [];
     for (const b of buckets) {
         if (photos.length >= MAX_PHOTOS) break; // no more requests once full
+        if (deadline && Date.now() > deadline) throw tooSlow(); // and none past the deadline
         const col = await immich('/timeline/bucket', auth, { ...params, timeBucket: b.timeBucket, withCoordinates: 'true' });
         if (strict && !Array.isArray(col?.id)) continue;
         for (let i = 0; i < (col.id || []).length && photos.length < MAX_PHOTOS; i++) {
@@ -223,22 +236,37 @@ async function readPhotos(album, { fresh }) {
     const cached = cache.get(album.id);
     const forced = fresh && !(album.origin && cached && Date.now() - cached.at < FRESH_EXTERNAL_FORCED_MS);
     const hit = forced ? null : cached;
-    const errorTtl = hit?.error?.transient ? TRANSIENT_ERROR_TTL_MS : ERROR_TTL_MS;
+    const errorTtl = hit?.error?.transient ? TRANSIENT_ERROR_TTL_MS : hit?.error?.cacheMs || ERROR_TTL_MS;
     if (hit && Date.now() - hit.at < (hit.error ? errorTtl : album.origin ? FRESH_EXTERNAL_MS : FRESH_MS)) {
         if (hit.error) throw hit.error;
         return hit.photos;
     }
-    try {
+    const deadline = album.origin ? Date.now() + EXTERNAL_ALBUM_MS : null;
+    const work = (async () => {
         const { print, cover } = await fingerprint(album);
         if (hit?.photos && hit.print === print && Date.now() - hit.at < CACHE_TTL_MS * 12) {
             hit.at = Date.now();
             hit.cover = cover;
             return hit.photos;
         }
-        const photos = await fetchPhotos(album);
+        const photos = await fetchPhotos(album, deadline);
         cache.set(album.id, { at: Date.now(), print, photos, cover });
         return photos;
+    })();
+    try {
+        if (!deadline) return await work;
+        // Nobody waits past the deadline. The read still running stops at
+        // its next request (fetchPhotos checks the deadline too).
+        work.catch(() => {});
+        let timer;
+        const late = new Promise((_, reject) => { timer = setTimeout(() => reject(tooSlow()), deadline - Date.now()); });
+        try {
+            return await Promise.race([work, late]);
+        } finally {
+            clearTimeout(timer);
+        }
     } catch (err) {
+        if (err.cacheMs === SLOW_ERROR_TTL_MS) console.warn(`[photos] ${album.origin}: album ${album.id} not read within ${EXTERNAL_ALBUM_MS} ms`);
         // A broken link is remembered for a minute, not retried on every load.
         cache.set(album.id, { at: Date.now(), error: err });
         throw err;
@@ -270,17 +298,20 @@ async function tripPhotos(tripId, userId, { fresh = false } = {}) {
     const albums = await albumsOfTrip(tripId, userId);
     if (!albums) return null;
     const out = { albums: [], photos: [] };
-    for (const a of albums) {
+    // Albums are read side by side: a slow one (another server) never holds
+    // up the others (own Immich).
+    const read = await Promise.allSettled(albums.map(a => photosOf(a, { fresh })));
+    albums.forEach((a, i) => {
         // Another server's albums say which: the members see where it comes from.
         const server = a.origin ? { server: a.origin.replace(/^https:\/\//, '') } : {};
-        try {
-            const photos = await photosOf(a, { fresh });
+        if (read[i].status === 'fulfilled') {
+            const photos = read[i].value;
             out.albums.push({ id: a.id, name: a.name, addedBy: a.addedBy, count: photos.length, ...server });
             for (const p of photos) out.photos.push({ ...p, album: a.id });
-        } catch (err) {
-            out.albums.push({ id: a.id, name: a.name, addedBy: a.addedBy, count: 0, error: err.message, ...server });
+        } else {
+            out.albums.push({ id: a.id, name: a.name, addedBy: a.addedBy, count: 0, error: read[i].reason?.message, ...server });
         }
-    }
+    });
     out.photos.sort((x, y) => (x.at || '').localeCompare(y.at || ''));
     return out;
 }
