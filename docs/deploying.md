@@ -463,3 +463,30 @@ No index is needed for the labels; the repo creates no indexes or constraints.
 
 nginx compresses JavaScript, CSS, JSON and SVG (`/etc/nginx/conf.d/splitty-gzip.conf`, written by
 `scripts/setup-gzip.sh`, run inside CT101 and CT116). Debian's default compresses only HTML.
+
+## Albums from other Immich servers (off by default)
+
+Trip photos normally come only from Jonas's own Immich (`IMMICH_PUBLIC_URL` in links,
+reached over the LAN at `IMMICH_URL`). Since 2026-12-03 the API can also read shared-album
+links from *other* Immich servers on the internet (a friend's), through
+`api/externalImmich.js`: https on 443 only, DNS names only, every resolved address must be
+global unicast (no LAN, no tailnet 100.64/10, no loopback/link-local/ULA, ...), the socket
+is pinned to the checked addresses (no DNS rebinding), redirects are refused, answers are
+type- and size-checked, with timeouts, concurrency limits (8 in total, 3 per server), a
+per-server circuit breaker and 10 add attempts per user per 15 minutes. Their videos are
+shown as stills, never streamed. Read the module's header before changing any of it.
+
+- **Switch:** `IMMICH_EXTERNAL=on` in `/etc/splitty-api.env`, then restart the API. Any
+  other value (or none) is off. It is checked when an album is added *and* on every read,
+  so turning it off stops all traffic to other servers at the next restart; their albums
+  stay on the trips and show "switched off".
+- **Data:** an album on another server has `origin: 'https://<host>'` on its `PhotoAlbum`
+  node; own albums have no `origin`. The log names the server when one is added
+  (`journalctl -u splitty-api | grep 'reads from'`) and when one misbehaves; never the key.
+- **Network:** CT104 needs outgoing HTTPS to the internet (it has it). The address check is
+  the only thing keeping a pasted link off the LAN on CT104 (OUTPUT ACCEPT there).
+- **Tests:** `api/tests/externalImmich.test.js` (the guard, in-process) and
+  `api/tests/photos.test.js` (end to end, with fake Immich servers). The latter reaches its
+  fake "other server" on 127.0.0.1 through `SPLITTY_TEST_IMMICH_HOST`, which the API
+  honours only with `NODE_ENV=test` and the tests' own Neo4j (`bolt://127.0.0.1:7697`);
+  never set it anywhere else (it is ignored, with a warning, if you do).
