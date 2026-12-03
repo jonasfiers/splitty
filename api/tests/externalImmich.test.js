@@ -271,12 +271,10 @@ test('images: only raster types, never SVG or HTML; capped in size', async () =>
     // Declared too big: refused before the body.
     handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': '5000' }); res.end(Buffer.alloc(5000)); };
     await rejectsWith(c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 502, /content-length/);
-    // Not declared: the stream is cut at the cap.
+    // Not declared: counted while reading, refused past the cap.
     handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.write(Buffer.alloc(800)); res.end(Buffer.alloc(800)); };
-    const big = await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
-    await assert.rejects(big.arrayBuffer());
-    await new Promise(r => setTimeout(r, 50));
-    assert.equal(c._state().active, 0, 'the slot is given back after a cut-off stream');
+    await rejectsWith(c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 502, /body over/);
+    assert.equal(c._state().active, 0, 'the slot is given back');
     c.close();
 });
 
@@ -291,9 +289,7 @@ test('timeouts: no answer, and an answer that never finishes', async () => {
     await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 504, /timeout \(body\)/);
     assert.ok(Date.now() - t < 1500);
     handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.write(Buffer.alloc(10)); };
-    const img = await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
-    await assert.rejects(img.arrayBuffer());
-    await new Promise(r => setTimeout(r, 50));
+    await rejectsWith(c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 504, /timeout \(body\)/);
     assert.equal(c._state().active, 0);
     c.close();
     server.closeAllConnections();
@@ -447,9 +443,7 @@ test('a server that answers fast but drips its body opens the breaker', async ()
     hits.length = 0;
     const c = localClient({ limits: { headersMs: 300, bodyMs: 400, breakerFailures: 2 } });
     await rejectsWith(c.get(ORIGIN, '/api/x', {}), 504, /timeout \(body\)/);
-    const img = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
-    const reader = img.body.getReader();
-    await assert.rejects((async () => { for (;;) { const { done } = await reader.read(); if (done) return; } })());
+    await rejectsWith(c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 504, /timeout \(body\)/);
     await rejectsWith(c.get(ORIGIN, '/api/x', {}), 503, /tries again/);
     assert.equal(hits.length, 2, 'the third was not sent');
     assert.equal(c._state().active, 0);
@@ -457,24 +451,34 @@ test('a server that answers fast but drips its body opens the breaker', async ()
     server.closeAllConnections();
 });
 
-test('a browser reading slowly is not the server\'s fault; walking away frees the slot', async () => {
-    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end(Buffer.alloc(4 * 1024 * 1024)); };
-    const c = localClient({ limits: { bodyMs: 500, breakerFailures: 1 } });
-    // Never read: the stream backs up, the deadline ends it, no blame.
-    const img = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 8 * 1024 * 1024 });
-    await new Promise(r => setTimeout(r, 800));
-    assert.equal(c._state().active, 0);
-    assert.equal(c._state().breakers.size, 0, 'not counted against the server');
-    // Read a bit, then cancel.
-    const img2 = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 8 * 1024 * 1024 });
-    const reader = img2.body.getReader();
-    await reader.read();
-    await reader.cancel();
-    await new Promise(r => setTimeout(r, 50));
-    assert.equal(c._state().active, 0);
-    assert.equal(c._state().breakers.size, 0);
-    void img;
+test('images are read whole within the slot: a caller that never reads blocks nothing', async () => {
+    const jpeg = Buffer.alloc(1_500_000, 65);
+    const names = ['a.example.org', 'b.example.org', 'c.example.org', 'good.example.org'];
+    const several = makeCerts(names);
+    const contexts = Object.fromEntries(names.map(n => [n, tls.createSecureContext(several.certs[n])]));
+    const srv = https.createServer({ ...several.certs[names[0]], SNICallback: (n, cb) => cb(null, contexts[n]) }, (req, res) => {
+        if (req.url.includes('thumbnail')) { res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': jpeg.length }); return res.end(jpeg); }
+        json(res, { ok: true });
+    });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const c = createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: () => null, ca: several.ca, port: srv.address().port,
+        hatch: null, deny: [], log: quiet, limits: { ...LIMITS, global: 8, perOrigin: 3, queueMs: 500 } });
+    // Three rounds of 8 images from three servers, never read by anyone.
+    const held = [];
+    for (let round = 0; round < 3; round++) {
+        for (const h of ['a', 'a', 'a', 'b', 'b', 'b', 'c', 'c']) held.push(await c.get(`https://${h}.example.org`, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 2_000_000 }));
+        assert.equal(c._state().active, 0, 'no slot is held by an unread image');
+        assert.deepEqual(await c.get('https://good.example.org', '/api/x', {}), { ok: true }, 'another server is not blocked');
+    }
+    // What the caller gets is the whole image, with its length.
+    const img = held[0];
+    assert.equal(img.headers.get('content-type'), 'image/jpeg');
+    assert.equal(img.headers.get('content-length'), String(jpeg.length));
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), jpeg);
     c.close();
+    srv.closeAllConnections();
+    await new Promise(r => srv.close(r));
+    fs.rmSync(several.dir, { recursive: true, force: true });
 });
 
 test('many servers one after another: no waiting on idle connections', async () => {
@@ -525,7 +529,7 @@ test('deny list: parsed strictly; its ranges are refused like private ones', asy
     assert.equal(deniedBy('2a02:1812:1422:9801::1', nets), null);
     assert.deepEqual(parseDenyList(''), []);
     assert.deepEqual(parseDenyList(undefined), []);
-    for (const bad of ['nonsense', '2a02:1812:1422:9800::/129', '1.2.3.4/33', '1.2.3.4/0', '1.2.3', '1.2.3.4,', '1.2.3.4/24/1', 'fe80::1%eth0/64', 'example.org', '1.2.3.4 5.6.7.8']) {
+    for (const bad of ['::ffff:81.82.83.84', '::ffff:81.82.83.84/128', '0::ffff:10.0.0.0/104', 'nonsense', '2a02:1812:1422:9800::/129', '1.2.3.4/33', '1.2.3.4/0', '1.2.3', '1.2.3.4,', '1.2.3.4/24/1', 'fe80::1%eth0/64', 'example.org', '1.2.3.4 5.6.7.8']) {
         assert.throws(() => parseDenyList(bad), Error, bad);
     }
     // In the lookup: a global address in a denied range is refused.
@@ -582,4 +586,35 @@ test('HTTPS_PROXY / NODE_USE_ENV_PROXY never route these requests through a prox
         assert.deepEqual(seen, ['CONNECT photos.example.org:443'], 'the global agent would have gone through the proxy');
     }
     proxy.close();
+});
+
+test('deny list is required, and this host\'s own global ranges are always added', () => {
+    const { denyConfig, ownRanges } = ext;
+    const interfaces = {
+        lo: [{ address: '127.0.0.1', internal: true }, { address: '::1', internal: true }],
+        eth0: [
+            { address: '192.168.0.104', internal: false },
+            { address: '2a02:1812:1422:9800:be24:11ff:fe12:3456', internal: false },
+            { address: 'fd00::104', internal: false },
+            { address: 'fe80::be24:11ff:fe12:3456', internal: false },
+        ],
+        tailscale0: [{ address: '100.101.102.103', internal: false }, { address: 'fd7a:115c:a1e0::1', internal: false }],
+        wan: [{ address: '81.82.83.84', internal: false }],
+    };
+    assert.deepEqual(ownRanges(interfaces), ['2a02:1812:1422:9800::/64', '81.82.83.84/32'], 'only global addresses, IPv6 as /64');
+    assert.deepEqual(ownRanges({}), []);
+    // Unset or empty: off, with a reason.
+    for (const env of [{}, { IMMICH_EXTERNAL_DENY: '' }, { IMMICH_EXTERNAL_DENY: '  ' }]) {
+        assert.match(denyConfig(env, interfaces).problem, /IMMICH_EXTERNAL_DENY is not set/);
+    }
+    assert.match(denyConfig({ IMMICH_EXTERNAL_DENY: '1.2.3.4,::ffff:5.6.7.8' }, interfaces).problem, /as IPv4/);
+    // Set: its ranges plus the host's own; a renumbered prefix is still covered.
+    const cfg = denyConfig({ IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64,203.0.113.7' }, {
+        eth0: [{ address: '2a02:1812:9999:1200::104', internal: false }],
+    });
+    assert.equal(cfg.problem, null);
+    assert.deepEqual(cfg.own, ['2a02:1812:9999:1200::/64']);
+    assert.match(ext.deniedBy('2a02:1812:9999:1200::1:2', cfg.nets), /denied/);
+    assert.match(ext.deniedBy('2a02:1812:1422:9800::5', cfg.nets), /denied/);
+    assert.equal(ext.deniedBy('2a02:1812:9999:1201::1', cfg.nets), null);
 });

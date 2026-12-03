@@ -23,7 +23,8 @@
 //    must be global unicast (addressProblem: an allowlist, 2000::/3 for IPv6,
 //    and the IANA special-purpose registry subtracted from IPv4 and from
 //    2000::/3), and not in IMMICH_EXTERNAL_DENY (Jonas's own global ranges:
-//    the home IPv6 prefix, the router's WAN address). If any one fails, the
+//    the home IPv6 prefix, the router's WAN address; required, or other
+//    servers stay off) nor in this host's own global /64s. If any one fails, the
 //    whole request is refused. The socket
 //    then connects to exactly the addresses that were checked: there is no
 //    second DNS lookup between checking and connecting, so DNS rebinding
@@ -50,7 +51,7 @@
 const dns = require('node:dns');
 const https = require('node:https');
 const net = require('node:net');
-const { Readable, Transform } = require('node:stream');
+const os = require('node:os');
 
 class FetchError extends Error {
     // `status`: what Splitty's API answers. `breaker`: counts as the server
@@ -203,6 +204,9 @@ function parseDenyList(text) {
         const v4 = parseIPv4(m[1]);
         const v6 = v4 === null ? parseIPv6(m[1]) : null;
         if (v4 === null && v6 === null) throw new Error(`not an IP address: "${entry}"`);
+        // IPv4 written as IPv6 (::ffff:a.b.c.d) would only ever match IPv6
+        // answers of that form (refused anyway), not the IPv4 meant: refuse.
+        if (v6 !== null && m[1].includes('.')) throw new Error(`write IPv4 addresses as IPv4: "${entry}"`);
         const max = v4 !== null ? 32 : 128;
         const len = m[2] === undefined ? max : Number(m[2]);
         if (!(len >= 1 && len <= max)) throw new Error(`prefix length out of range: "${entry}"`);
@@ -219,12 +223,51 @@ function deniedBy(address, nets) {
     if (v6 === null) return 'not an IP address';
     return nets.find(n => n.family === 6 && inV6(v6, n))?.why || null;
 }
-let DENY = [];
-let DENY_PROBLEM = null;
-try { DENY = parseDenyList(process.env.IMMICH_EXTERNAL_DENY); } catch (err) { DENY_PROBLEM = `IMMICH_EXTERNAL_DENY: ${err.message}`; }
-if (DENY_PROBLEM) console.error(`[photos] ${DENY_PROBLEM}; albums from other Immich servers stay OFF until it is fixed`);
+// This host's own global addresses, as ranges to refuse: the /64 of every
+// global IPv6 address (the home prefix; it follows a renumbering on the next
+// start, even before IMMICH_EXTERNAL_DENY is updated) and every global IPv4
+// address itself. `interfaces` as os.networkInterfaces() gives it.
+function ownRanges(interfaces) {
+    const cidrs = new Set();
+    for (const list of Object.values(interfaces || {})) {
+        for (const a of list || []) {
+            if (a.internal || addressProblem(a.address)) continue; // only global ones
+            if (net.isIPv4(a.address)) cidrs.add(`${a.address}/32`);
+            else {
+                const v = parseIPv6(a.address);
+                const prefix = (v >> 64n) << 64n;
+                const groups = [];
+                for (let i = 7; i >= 4; i--) groups.push(((prefix >> BigInt(i * 16)) & 0xffffn).toString(16));
+                cidrs.add(`${groups.join(':')}::/64`);
+            }
+        }
+    }
+    return [...cidrs];
+}
+
+// The ranges to refuse, and why the feature must stay off (or null):
+// IMMICH_EXTERNAL_DENY is REQUIRED (non-empty, well-formed) before other
+// servers can be switched on; this host's own ranges are added to it.
+function denyConfig(env = process.env, interfaces = os.networkInterfaces()) {
+    const text = env.IMMICH_EXTERNAL_DENY;
+    if (text === undefined || String(text).trim() === '') {
+        return { nets: [], own: [], problem: 'IMMICH_EXTERNAL_DENY is not set (list the home IPv6 prefix and the WAN IPv4 address)' };
+    }
+    let nets;
+    try { nets = parseDenyList(text); } catch (err) { return { nets: [], own: [], problem: `IMMICH_EXTERNAL_DENY: ${err.message}` }; }
+    const own = ownRanges(interfaces);
+    return { nets: [...nets, ...parseDenyList(own.join(','))], own, problem: null };
+}
+const DENY_CONFIG = (() => {
+    try { return denyConfig(); } catch (err) { return { nets: [], own: [], problem: `deny list: ${err.message}` }; }
+})();
+const DENY = DENY_CONFIG.nets;
+if (process.env.IMMICH_EXTERNAL === 'on') {
+    if (DENY_CONFIG.problem) console.error(`[photos] ${DENY_CONFIG.problem}; albums from other Immich servers stay OFF until it is fixed`);
+    else console.log(`[photos] other Immich servers on; also refusing this host's own ranges: ${DENY_CONFIG.own.join(', ') || 'none found'}`);
+}
 // Why other servers must stay off whatever the switch says, or null.
-const configProblem = () => DENY_PROBLEM;
+const configProblem = () => DENY_CONFIG.problem;
 
 // ── Links and hostnames ──
 
@@ -366,18 +409,6 @@ const IMAGE_TYPES = ['image/jpeg', 'image/webp', 'image/png', 'image/avif', 'ima
 const JSON_TYPE = /^application\/json(\s*;.*)?$/i;
 const API_PATH = /^\/api(\/[A-Za-z0-9-]{1,64}){1,4}$/;
 
-// A stream that passes at most `max` bytes, then fails.
-const capped = max => {
-    let n = 0;
-    return new Transform({
-        transform(chunk, _enc, cb) {
-            n += chunk.length;
-            if (n > max) return cb(new FetchError('That server sent too much.', 502, { reason: `body over ${max} bytes` }));
-            cb(null, chunk);
-        },
-    });
-};
-
 // A client with its own limits and breaker. The module's default one is what
 // tripPhotos.js uses; the tests make their own, pointed at a local server.
 //   resolve/classify/ca/port: for the tests (classify is how a test lets its
@@ -484,14 +515,14 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
 
     // GET `path` (an /api/... path from a fixed template) on `origin` with the
     // query `params`. kind 'json': the parsed body. kind 'image': a Response
-    // whose body streams the image (capped), for the photo routes.
+    // holding the whole image (read within its cap), for the photo routes.
     //
     // One request = one slot, given back EXACTLY once (finish), whatever
     // happens: Node does not always say how a request ended (a 101 answer,
     // for one, drops the socket with no event at all). So nothing relies on
     // events alone: the deadline timers end the request themselves, and every
     // event that can end it (error, upgrade, close before an answer, an
-    // aborted or cut-off body, a consumer that walks away) goes through the
+    // aborted or oversized body) goes through the
     // same two functions, `fail` and `finish`, which do their work once.
     async function get(origin, path, params, { kind = 'json', maxBytes = 4 * 1024 * 1024 } = {}) {
         const hostname = hostnameOfOrigin(origin);
@@ -506,41 +537,37 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
             const after = (ms, fn) => { const t = setTimeout(fn, Math.max(1, ms)); timers.add(t); return t; };
             let settled = false;   // the promise has been resolved or rejected
             let finished = false;  // the slot is given back, the breaker told
-            let req, res, socket, limit;
+            let req, res, socket;
 
             // outcome: null = the server did its job; a FetchError = it did not
-            // (counted by the breaker if err.breaker); 'neutral' = neither.
+            // (counted by the breaker if err.breaker).
             const finish = outcome => {
                 if (finished) return;
                 finished = true;
                 for (const t of timers) clearTimeout(t);
                 giveBack(origin);
                 if (outcome === null) succeeded(origin);
-                else if (outcome !== 'neutral') {
+                else {
                     failed(origin, outcome);
                     if (outcome.breaker) log.warn(`[photos] ${origin}: ${outcome.reason}`);
                 }
             };
-            const fail = (err, outcome) => {
+            const fail = err => {
                 const e = asFetchError(err);
                 if (!settled) { settled = true; reject(e); }
                 // Finish first: destroying below emits events synchronously
                 // ('aborted', 'close') that call fail again; those must not
                 // decide the outcome.
-                finish(outcome === undefined ? e : outcome);
-                limit?.destroy(e);
+                finish(e);
                 res?.destroy();
                 req?.destroy();
                 socket?.destroy();
             };
 
-            // The whole exchange, body included, ends by this deadline. For an
-            // image whose stream is backed up because the browser reads slowly,
-            // the server is not to blame (neutral).
-            after(limits.bodyMs, () => {
-                const backedUp = limit && (limit.writableNeedDrain || res.readableFlowing === false);
-                fail(late(res ? 'timeout (body)' : 'timeout (headers)'), backedUp ? 'neutral' : undefined);
-            });
+            // The whole exchange, body included, ends by this deadline. Bodies
+            // are read into memory as they come (below), so only the server
+            // decides how long that takes.
+            after(limits.bodyMs, () => fail(late(res ? 'timeout (body)' : 'timeout (headers)')));
             after(limits.headersMs, () => { if (!res) fail(late('timeout (headers)')); });
 
             try {
@@ -584,40 +611,33 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
                 res.on('error', err => fail(err));
                 res.on('close', () => { if (!ended) fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'closed during the body' })); });
 
-                if (kind === 'json') {
-                    const chunks = [];
-                    let n = 0;
-                    res.on('data', c => {
-                        n += c.length;
-                        if (n > maxBytes) return fail(new FetchError('That server sent too much.', 502, { reason: `body over ${maxBytes} bytes` }));
-                        chunks.push(c);
-                    });
-                    res.on('end', () => {
-                        ended = true;
-                        if (finished) return;
-                        let body;
-                        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return fail(new FetchError('That does not look like an Immich server.', 502, { reason: 'invalid JSON' })); }
-                        settled = true;
-                        resolve(body);
-                        finish(null);
-                    });
-                    return;
-                }
-
-                // An image streams through a byte cap to the caller. The server
-                // has done its job once the whole body has arrived (not at the
-                // headers: a server that drips its body must count as failing).
-                limit = capped(maxBytes);
-                // The caller stopped reading (the browser went away; its
-                // cancel arrives as an AbortError or a plain close): close the
-                // upstream, nobody to blame. Our own errors are FetchErrors.
-                const abandoned = () => fail(new FetchError('Not needed any more.', 499, { breaker: false, reason: 'abandoned' }), 'neutral');
-                limit.on('error', err => (err instanceof FetchError ? fail(err) : abandoned()));
-                limit.on('close', () => { if (!ended) abandoned(); });
-                res.on('end', () => { ended = true; finish(null); });
-                res.pipe(limit);
-                settled = true;
-                resolve(new Response(Readable.toWeb(limit), { status: 200, headers: { 'content-type': type } }));
+                // The body is read completely, within its byte cap, while the
+                // slot is held; the slot is given back as soon as the server
+                // has sent all of it. Images too: streaming them on to a
+                // browser that reads slowly (or never) would hold the slot,
+                // and the server, for as long as the browser liked. Memory
+                // stays bounded: at most LIMITS.global bodies of maxBytes.
+                const chunks = [];
+                let n = 0;
+                res.on('data', c => {
+                    n += c.length;
+                    if (n > maxBytes) return fail(new FetchError('That server sent too much.', 502, { reason: `body over ${maxBytes} bytes` }));
+                    chunks.push(c);
+                });
+                res.on('end', () => {
+                    ended = true;
+                    if (finished) return;
+                    const bytes = Buffer.concat(chunks);
+                    let body;
+                    if (kind === 'json') {
+                        try { body = JSON.parse(bytes.toString('utf8')); } catch { return fail(new FetchError('That does not look like an Immich server.', 502, { reason: 'invalid JSON' })); }
+                    } else {
+                        body = new Response(bytes, { status: 200, headers: { 'content-type': type, 'content-length': String(bytes.length) } });
+                    }
+                    settled = true;
+                    resolve(body);
+                    finish(null);
+                });
             });
             req.end();
         });
@@ -632,5 +652,5 @@ const client = () => (shared ??= createClient());
 module.exports = {
     FetchError, addressProblem, hostnameProblem, parseExternalLink, hostnameOfOrigin,
     guardedLookup, createClient, client, testHatch, LIMITS, IMAGE_TYPES,
-    parseIPv4, parseIPv6, parseDenyList, deniedBy, configProblem,
+    parseIPv4, parseIPv6, parseDenyList, deniedBy, configProblem, denyConfig, ownRanges,
 };
