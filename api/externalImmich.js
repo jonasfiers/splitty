@@ -22,7 +22,9 @@
 //    inside the socket's own `lookup` hook, and EVERY address it resolves to
 //    must be global unicast (addressProblem: an allowlist, 2000::/3 for IPv6,
 //    and the IANA special-purpose registry subtracted from IPv4 and from
-//    2000::/3). If any one is not, the whole request is refused. The socket
+//    2000::/3), and not in IMMICH_EXTERNAL_DENY (Jonas's own global ranges:
+//    the home IPv6 prefix, the router's WAN address). If any one fails, the
+//    whole request is refused. The socket
 //    then connects to exactly the addresses that were checked: there is no
 //    second DNS lookup between checking and connecting, so DNS rebinding
 //    (public answer at check time, 127.0.0.1 at connect time) has no window.
@@ -35,7 +37,11 @@
 // 5. Load: at most LIMITS.global requests at once in total and
 //    LIMITS.perOrigin per server (the rest queue briefly, then fail), and a
 //    per-server circuit breaker: after LIMITS.breakerFailures failures in a
-//    row a server is left alone for LIMITS.breakerOpenMs.
+//    row a server is left alone for LIMITS.breakerOpenMs (a request only
+//    counts as a success once its whole body has arrived).
+// 6. Ending: every request gives its slot back exactly once, by its own
+//    deadline timers if Node reports nothing (see get()). No keep-alive, no
+//    proxy (see createClient).
 //
 // Videos are not fetched from other servers at all (tripPhotos.js shows them
 // as stills): a stream holds a connection for minutes, can be gigabytes, and
@@ -178,6 +184,48 @@ function addressProblem(address) {
     return hit ? hit.why : null;
 }
 
+// ── Extra ranges to refuse (IMMICH_EXTERNAL_DENY) ──
+//
+// Some addresses are global unicast and still Jonas's own: the home IPv6
+// prefix (every LAN host has a global address in it) and the router's public
+// IPv4 (hairpin NAT back into the LAN). The classifier above cannot know
+// them, so they are configured: IMMICH_EXTERNAL_DENY, a comma-separated list
+// of addresses or CIDRs, e.g. "2a02:1812:1422:9800::/64,203.0.113.7".
+// Parsed strictly: one malformed entry and the whole feature stays off
+// (configProblem), rather than running with a hole in it.
+function parseDenyList(text) {
+    const nets = [];
+    if (text === undefined || String(text).trim() === '') return nets;
+    for (const raw of String(text).split(',')) {
+        const entry = raw.trim();
+        const m = /^([0-9a-fA-F:.]+)(?:\/(\d{1,3}))?$/.exec(entry);
+        if (!m) throw new Error(`not an address or CIDR: "${entry}"`);
+        const v4 = parseIPv4(m[1]);
+        const v6 = v4 === null ? parseIPv6(m[1]) : null;
+        if (v4 === null && v6 === null) throw new Error(`not an IP address: "${entry}"`);
+        const max = v4 !== null ? 32 : 128;
+        const len = m[2] === undefined ? max : Number(m[2]);
+        if (!(len >= 1 && len <= max)) throw new Error(`prefix length out of range: "${entry}"`);
+        nets.push(v4 !== null ? { family: 4, ...v4Net([`${m[1]}/${len}`, `denied (${entry})`]) } : { family: 6, ...v6Net([`${m[1]}/${len}`, `denied (${entry})`]) });
+    }
+    return nets;
+}
+// Why `address` is in one of the denied ranges, or null.
+function deniedBy(address, nets) {
+    if (!nets.length) return null;
+    const v4 = parseIPv4(address);
+    if (v4 !== null) return nets.find(n => n.family === 4 && inV4(v4, n))?.why || null;
+    const v6 = parseIPv6(address);
+    if (v6 === null) return 'not an IP address';
+    return nets.find(n => n.family === 6 && inV6(v6, n))?.why || null;
+}
+let DENY = [];
+let DENY_PROBLEM = null;
+try { DENY = parseDenyList(process.env.IMMICH_EXTERNAL_DENY); } catch (err) { DENY_PROBLEM = `IMMICH_EXTERNAL_DENY: ${err.message}`; }
+if (DENY_PROBLEM) console.error(`[photos] ${DENY_PROBLEM}; albums from other Immich servers stay OFF until it is fixed`);
+// Why other servers must stay off whatever the switch says, or null.
+const configProblem = () => DENY_PROBLEM;
+
 // ── Links and hostnames ──
 
 // Top-level names, and names under them, that are never on the public
@@ -266,7 +314,7 @@ const systemResolve = hostname => dns.promises.lookup(`${hostname}.`, { all: tru
 // A `lookup` for net/tls.connect: resolves, refuses unless EVERY address is
 // public, and hands the socket exactly the checked addresses. Being the
 // socket's own lookup is what pins it: nothing resolves the name again.
-function guardedLookup({ resolve = systemResolve, classify = addressProblem, hatch = HATCH } = {}) {
+function guardedLookup({ resolve = systemResolve, classify = addressProblem, deny = DENY, hatch = HATCH } = {}) {
     return function lookup(hostname, options, callback) {
         if (typeof options === 'function') { callback = options; options = {}; }
         const refuse = reason => callback(new FetchError('That server can not be used: it is not on the public internet.', 502, { reason }));
@@ -285,7 +333,7 @@ function guardedLookup({ resolve = systemResolve, classify = addressProblem, hat
                 if (!list.length) why = 'no address';
                 for (const a of list) {
                     if (why) break;
-                    const p = a.family ? classify(a.address) : 'not an IP address';
+                    const p = a.family ? classify(a.address) || deniedBy(a.address, deny) : 'not an IP address';
                     if (p) why = `${a.address} is ${p}`;
                 }
             } catch {
@@ -318,13 +366,34 @@ const IMAGE_TYPES = ['image/jpeg', 'image/webp', 'image/png', 'image/avif', 'ima
 const JSON_TYPE = /^application\/json(\s*;.*)?$/i;
 const API_PATH = /^\/api(\/[A-Za-z0-9-]{1,64}){1,4}$/;
 
+// A stream that passes at most `max` bytes, then fails.
+const capped = max => {
+    let n = 0;
+    return new Transform({
+        transform(chunk, _enc, cb) {
+            n += chunk.length;
+            if (n > max) return cb(new FetchError('That server sent too much.', 502, { reason: `body over ${max} bytes` }));
+            cb(null, chunk);
+        },
+    });
+};
+
 // A client with its own limits and breaker. The module's default one is what
 // tripPhotos.js uses; the tests make their own, pointed at a local server.
 //   resolve/classify/ca/port: for the tests (classify is how a test lets its
 //   local server count as "public"; production uses the defaults).
-function createClient({ resolve, classify, ca, port = 443, keepAlive = true, limits = LIMITS, hatch = HATCH, log = console } = {}) {
-    const lookup = guardedLookup({ resolve, classify, hatch });
-    const agent = new https.Agent({ keepAlive, keepAliveMsecs: 1000, maxSockets: limits.perOrigin, maxTotalSockets: limits.global, timeout: limits.bodyMs });
+//   deny: extra address ranges to refuse (IMMICH_EXTERNAL_DENY by default).
+//
+// Connections are never reused (keepAlive off): every request gets its own
+// socket, resolved and checked by its own lookup, and closed afterwards. A
+// pool of idle sockets would count against the agent's limits and stall
+// requests to new servers; a TLS handshake per photo is the price, bounded
+// by the concurrency limits. This agent is created here, without
+// `proxyEnv`, so HTTPS_PROXY / NODE_USE_ENV_PROXY never route it through a
+// proxy (a proxy would resolve the name itself, past the address check).
+function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits = LIMITS, hatch = HATCH, log = console } = {}) {
+    const lookup = guardedLookup({ resolve, classify, deny, hatch });
+    const agent = new https.Agent({ keepAlive: false, maxSockets: limits.perOrigin });
 
     // Slots: global and per origin, with a bounded queue.
     let active = 0;
@@ -346,76 +415,44 @@ function createClient({ resolve, classify, ca, port = 443, keepAlive = true, lim
             }
         }
     };
+    const busy = () => new FetchError('Too many photos are being fetched; try again in a moment.', 503, { breaker: false });
     const acquire = origin => {
         if (free(origin)) { take(origin); return Promise.resolve(); }
-        if (queue.length >= limits.maxQueue) return Promise.reject(new FetchError('Too many photos are being fetched; try again in a moment.', 503, { breaker: false }));
+        if (queue.length >= limits.maxQueue) return Promise.reject(busy());
         return new Promise((resolve, reject) => {
             const w = { origin, resolve, timer: null };
             w.timer = setTimeout(() => {
                 queue.splice(queue.indexOf(w), 1);
-                reject(new FetchError('Too many photos are being fetched; try again in a moment.', 503, { breaker: false }));
+                reject(busy());
             }, limits.queueMs);
             queue.push(w);
         });
     };
 
-    // Circuit breaker per origin.
-    const breakers = new Map(); // origin -> { failures, openUntil }
+    // Circuit breaker per origin. Entries are forgotten once closed and
+    // quiet for a while, so the map does not grow with every name tried.
+    const breakers = new Map(); // origin -> { failures, openUntil, last }
+    let pruned = 0;
+    const prune = now => {
+        if (now - pruned < 60_000) return;
+        pruned = now;
+        for (const [o, b] of breakers) if (b.openUntil <= now && now - b.last > limits.breakerOpenMs) breakers.delete(o);
+    };
     const breakerOpen = origin => (breakers.get(origin)?.openUntil || 0) > Date.now();
     const succeeded = origin => breakers.delete(origin);
     const failed = (origin, err) => {
         if (!err.breaker) return;
-        const b = breakers.get(origin) || { failures: 0, openUntil: 0 };
+        const now = Date.now();
+        prune(now);
+        const b = breakers.get(origin) || { failures: 0, openUntil: 0, last: 0 };
         b.failures++;
+        b.last = now;
         if (b.failures >= limits.breakerFailures) {
-            if (b.openUntil <= Date.now()) log.warn(`[photos] ${origin}: ${b.failures} failures in a row, leaving it alone for ${Math.round(limits.breakerOpenMs / 60000)} min`);
-            b.openUntil = Date.now() + limits.breakerOpenMs;
+            if (b.openUntil <= now) log.warn(`[photos] ${origin}: ${b.failures} failures in a row, leaving it alone for ${Math.round(limits.breakerOpenMs / 60000)} min`);
+            b.openUntil = now + limits.breakerOpenMs;
         }
         breakers.set(origin, b);
     };
-
-    // One request; resolves with the response once its headers are checked.
-    // `done` must be called exactly once when the body is finished with.
-    function send(hostname, pathAndQuery, accept) {
-        return new Promise((resolve, reject) => {
-            const started = Date.now();
-            const req = https.request({
-                host: hostname,
-                servername: hostname,       // SNI and certificate check: the name, not the address
-                port: hatch && hostname === hatch.hostname ? hatch.port : port,
-                path: pathAndQuery,
-                method: 'GET',
-                agent,
-                lookup,                     // the ONLY resolution: checked, then connected to
-                ...(ca ? { ca } : {}),
-                rejectUnauthorized: true,
-                minVersion: 'TLSv1.2',
-                maxHeaderSize: 16 * 1024,
-                headers: { accept, 'accept-encoding': 'identity', 'user-agent': 'Splitty (reads an Immich shared album)' },
-            });
-            const fail = err => req.destroy(err);
-            const headersTimer = setTimeout(() => fail(new FetchError('That Immich server did not answer in time.', 504, { reason: 'timeout (headers)' })), limits.headersMs);
-            req.on('socket', socket => {
-                if (req.reusedSocket) return;
-                const connectTimer = setTimeout(() => fail(new FetchError('That Immich server did not answer in time.', 504, { reason: 'timeout (connect)' })), limits.connectMs);
-                socket.once('secureConnect', () => clearTimeout(connectTimer));
-                socket.once('close', () => clearTimeout(connectTimer));
-            });
-            req.on('error', err => {
-                clearTimeout(headersTimer);
-                if (err instanceof FetchError) return reject(err);
-                const tls = /CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO|HOSTNAME|ALTNAME/i.test(`${err.code} ${err.message}`);
-                reject(new FetchError(tls ? 'That server\'s https certificate is not valid.' : 'That Immich server could not be reached.', 502, { reason: err.code || err.message }));
-            });
-            req.on('response', res => {
-                clearTimeout(headersTimer);
-                const bodyTimer = setTimeout(() => res.destroy(new FetchError('That Immich server was too slow.', 504, { reason: 'timeout (body)' })), Math.max(1, limits.bodyMs - (Date.now() - started)));
-                res.once('close', () => clearTimeout(bodyTimer));
-                resolve(res);
-            });
-            req.end();
-        });
-    }
 
     // The checks every response gets before its body is read.
     function checkResponse(res, kind, maxBytes) {
@@ -437,65 +474,153 @@ function createClient({ resolve, classify, ca, port = 443, keepAlive = true, lim
         return type.split(';')[0].trim();
     }
 
-    // A stream that passes at most `max` bytes, then fails.
-    const capped = max => {
-        let n = 0;
-        return new Transform({
-            transform(chunk, _enc, cb) {
-                n += chunk.length;
-                if (n > max) return cb(new FetchError('That server sent too much.', 502, { reason: `body over ${max} bytes` }));
-                cb(null, chunk);
-            },
-        });
+    // Any error from the request, as a FetchError (TLS problems named).
+    const asFetchError = err => {
+        if (err instanceof FetchError) return err;
+        const tls = /CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO|HOSTNAME|ALTNAME/i.test(`${err?.code} ${err?.message}`);
+        return new FetchError(tls ? 'That server\'s https certificate is not valid.' : 'That Immich server could not be reached.', 502, { reason: err?.code || err?.message || 'unknown' });
     };
+    const late = reason => new FetchError('That Immich server did not answer in time.', 504, { reason });
 
     // GET `path` (an /api/... path from a fixed template) on `origin` with the
     // query `params`. kind 'json': the parsed body. kind 'image': a Response
     // whose body streams the image (capped), for the photo routes.
+    //
+    // One request = one slot, given back EXACTLY once (finish), whatever
+    // happens: Node does not always say how a request ended (a 101 answer,
+    // for one, drops the socket with no event at all). So nothing relies on
+    // events alone: the deadline timers end the request themselves, and every
+    // event that can end it (error, upgrade, close before an answer, an
+    // aborted or cut-off body, a consumer that walks away) goes through the
+    // same two functions, `fail` and `finish`, which do their work once.
     async function get(origin, path, params, { kind = 'json', maxBytes = 4 * 1024 * 1024 } = {}) {
         const hostname = hostnameOfOrigin(origin);
         if (!API_PATH.test(path)) throw new FetchError('Not found', 404, { breaker: false, reason: 'path refused' });
         if (breakerOpen(origin)) throw new FetchError('That Immich server is not answering; Splitty tries again in a few minutes.', 503, { breaker: false });
         const pathAndQuery = `${path}?${new URLSearchParams(params)}`;
         await acquire(origin);
-        let released = false;
-        const release = () => { if (!released) { released = true; giveBack(origin); } };
-        let res;
-        try {
-            res = await send(hostname, pathAndQuery, kind === 'json' ? 'application/json' : 'image/*');
-            const type = checkResponse(res, kind, maxBytes);
-            if (kind === 'json') {
-                const chunks = [];
-                let n = 0;
-                for await (const c of res) {
-                    n += c.length;
-                    if (n > maxBytes) throw new FetchError('That server sent too much.', 502, { reason: `body over ${maxBytes} bytes` });
-                    chunks.push(c);
+
+        return new Promise((resolve, reject) => {
+            const started = Date.now();
+            const timers = new Set();
+            const after = (ms, fn) => { const t = setTimeout(fn, Math.max(1, ms)); timers.add(t); return t; };
+            let settled = false;   // the promise has been resolved or rejected
+            let finished = false;  // the slot is given back, the breaker told
+            let req, res, socket, limit;
+
+            // outcome: null = the server did its job; a FetchError = it did not
+            // (counted by the breaker if err.breaker); 'neutral' = neither.
+            const finish = outcome => {
+                if (finished) return;
+                finished = true;
+                for (const t of timers) clearTimeout(t);
+                giveBack(origin);
+                if (outcome === null) succeeded(origin);
+                else if (outcome !== 'neutral') {
+                    failed(origin, outcome);
+                    if (outcome.breaker) log.warn(`[photos] ${origin}: ${outcome.reason}`);
                 }
-                let body;
-                try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new FetchError('That does not look like an Immich server.', 502, { reason: 'invalid JSON' }); }
-                release();
-                succeeded(origin);
-                return body;
+            };
+            const fail = (err, outcome) => {
+                const e = asFetchError(err);
+                if (!settled) { settled = true; reject(e); }
+                // Finish first: destroying below emits events synchronously
+                // ('aborted', 'close') that call fail again; those must not
+                // decide the outcome.
+                finish(outcome === undefined ? e : outcome);
+                limit?.destroy(e);
+                res?.destroy();
+                req?.destroy();
+                socket?.destroy();
+            };
+
+            // The whole exchange, body included, ends by this deadline. For an
+            // image whose stream is backed up because the browser reads slowly,
+            // the server is not to blame (neutral).
+            after(limits.bodyMs, () => {
+                const backedUp = limit && (limit.writableNeedDrain || res.readableFlowing === false);
+                fail(late(res ? 'timeout (body)' : 'timeout (headers)'), backedUp ? 'neutral' : undefined);
+            });
+            after(limits.headersMs, () => { if (!res) fail(late('timeout (headers)')); });
+
+            try {
+                req = https.request({
+                    host: hostname,
+                    servername: hostname,       // SNI and certificate check: the name, not the address
+                    port: hatch && hostname === hatch.hostname ? hatch.port : port,
+                    path: pathAndQuery,
+                    method: 'GET',
+                    agent,
+                    lookup,                     // the ONLY resolution: checked, then connected to
+                    ...(ca ? { ca } : {}),
+                    rejectUnauthorized: true,
+                    minVersion: 'TLSv1.2',
+                    maxHeaderSize: 16 * 1024,
+                    headers: { accept: kind === 'json' ? 'application/json' : 'image/*', 'accept-encoding': 'identity', 'user-agent': 'Splitty (reads an Immich shared album)' },
+                });
+            } catch (err) {
+                return fail(err);
             }
-            // The body streams through a byte cap. However it ends (done,
-            // cut off, timed out, or abandoned), the upstream response is
-            // closed and the slot given back.
-            const limit = capped(maxBytes);
-            limit.on('error', err => { failed(origin, err instanceof FetchError ? err : new FetchError('cut off', 502)); res.destroy(); release(); });
-            limit.on('close', () => { res.destroy(); release(); });
-            res.on('error', err => limit.destroy(err));
-            res.pipe(limit);
-            succeeded(origin);
-            return new Response(Readable.toWeb(limit), { status: 200, headers: { 'content-type': type } });
-        } catch (err) {
-            res?.destroy();
-            release();
-            const e = err instanceof FetchError ? err : new FetchError('That Immich server could not be reached.', 502, { reason: err?.code || err?.message });
-            failed(origin, e);
-            if (e.breaker) log.warn(`[photos] ${origin}: ${e.reason}`);
-            throw e;
-        }
+            req.on('socket', s => {
+                socket = s;
+                const t = after(limits.connectMs, () => { if (!res) fail(late('timeout (connect)')); });
+                s.once('secureConnect', () => { clearTimeout(t); timers.delete(t); });
+            });
+            req.on('error', err => fail(err));
+            // A protocol switch (101) is never what Immich sends here.
+            req.on('upgrade', (_res, s) => { s.destroy(); fail(new FetchError('That server sent an unexpected answer.', 502, { reason: 'upgrade (101)' })); });
+            // Informational answers (100, 103, ...) are harmless one at a time;
+            // a stream of them is a server stalling.
+            let informational = 0;
+            req.on('information', () => { if (++informational > 5) fail(new FetchError('That server sent an unexpected answer.', 502, { reason: 'too many 1xx answers' })); });
+            req.on('close', () => { if (!res) fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'closed before answering' })); });
+
+            req.on('response', r => {
+                res = r;
+                let type;
+                try { type = checkResponse(res, kind, maxBytes); } catch (err) { return fail(err); }
+                let ended = false;
+                res.on('aborted', () => fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'body aborted' })));
+                res.on('error', err => fail(err));
+                res.on('close', () => { if (!ended) fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'closed during the body' })); });
+
+                if (kind === 'json') {
+                    const chunks = [];
+                    let n = 0;
+                    res.on('data', c => {
+                        n += c.length;
+                        if (n > maxBytes) return fail(new FetchError('That server sent too much.', 502, { reason: `body over ${maxBytes} bytes` }));
+                        chunks.push(c);
+                    });
+                    res.on('end', () => {
+                        ended = true;
+                        if (finished) return;
+                        let body;
+                        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return fail(new FetchError('That does not look like an Immich server.', 502, { reason: 'invalid JSON' })); }
+                        settled = true;
+                        resolve(body);
+                        finish(null);
+                    });
+                    return;
+                }
+
+                // An image streams through a byte cap to the caller. The server
+                // has done its job once the whole body has arrived (not at the
+                // headers: a server that drips its body must count as failing).
+                limit = capped(maxBytes);
+                // The caller stopped reading (the browser went away; its
+                // cancel arrives as an AbortError or a plain close): close the
+                // upstream, nobody to blame. Our own errors are FetchErrors.
+                const abandoned = () => fail(new FetchError('Not needed any more.', 499, { breaker: false, reason: 'abandoned' }), 'neutral');
+                limit.on('error', err => (err instanceof FetchError ? fail(err) : abandoned()));
+                limit.on('close', () => { if (!ended) abandoned(); });
+                res.on('end', () => { ended = true; finish(null); });
+                res.pipe(limit);
+                settled = true;
+                resolve(new Response(Readable.toWeb(limit), { status: 200, headers: { 'content-type': type } }));
+            });
+            req.end();
+        });
     }
 
     return { get, _state: () => ({ active, queued: queue.length, breakers: new Map(breakers) }), close: () => agent.destroy() };
@@ -507,5 +632,5 @@ const client = () => (shared ??= createClient());
 module.exports = {
     FetchError, addressProblem, hostnameProblem, parseExternalLink, hostnameOfOrigin,
     guardedLookup, createClient, client, testHatch, LIMITS, IMAGE_TYPES,
-    parseIPv4, parseIPv6,
+    parseIPv4, parseIPv6, parseDenyList, deniedBy, configProblem,
 };

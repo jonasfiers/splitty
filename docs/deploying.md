@@ -483,8 +483,20 @@ shown as stills, never streamed. Read the module's header before changing any of
 - **Data:** an album on another server has `origin: 'https://<host>'` on its `PhotoAlbum`
   node; own albums have no `origin`. The log names the server when one is added
   (`journalctl -u splitty-api | grep 'reads from'`) and when one misbehaves; never the key.
+- **Home addresses that are "global":** the home IPv6 prefix and the router's public IPv4
+  pass the classifier, so list them in `IMMICH_EXTERNAL_DENY` (comma-separated addresses or
+  CIDRs, e.g. `2a02:1812:1422:9800::/64,<WAN IPv4>`). It is parsed strictly: one malformed
+  entry keeps other servers **off** (logged at start as `IMMICH_EXTERNAL_DENY: ...`). Set it
+  before switching the feature on; update it if the ISP changes the prefix or WAN address.
+- **Errors:** members see one message for every failure on the way (DNS, refused address,
+  closed port, bad certificate, redirect, timeout, non-Immich answer), so Splitty can not be
+  used to probe which addresses answer on 443. The reason is logged (`[photos] https://host:
+  <reason>`), never the key.
 - **Network:** CT104 needs outgoing HTTPS to the internet (it has it). The address check is
   the only thing keeping a pasted link off the LAN on CT104 (OUTPUT ACCEPT there).
+- **Proxies:** the requests use their own `https.Agent` (no keep-alive, no `proxyEnv`), so
+  `HTTPS_PROXY` / `NODE_USE_ENV_PROXY` never send them through a proxy, which would resolve
+  the name itself, past the address check. A test checks this; keep it that way.
 - **Tests:** `api/tests/externalImmich.test.js` (the guard, in-process) and
   `api/tests/photos.test.js` (end to end, with fake Immich servers). The latter reaches its
   fake "other server" on 127.0.0.1 through `SPLITTY_TEST_IMMICH_HOST`, which the API

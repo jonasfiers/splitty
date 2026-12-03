@@ -184,7 +184,7 @@ function localClient({ resolve, limits = {}, ca = certs.ca, ...rest } = {}) {
     return createClient({
         resolve: resolve || (async () => [{ address: '127.0.0.1', family: 4 }]),
         classify: ip => (ip === '127.0.0.1' ? null : addressProblem(ip)),
-        ca, port, keepAlive: false, hatch: null, log: quiet,
+        ca, port, hatch: null, deny: [], log: quiet,
         limits: { ...LIMITS, connectMs: 2000, headersMs: 1500, bodyMs: 2500, ...limits },
         ...rest,
     });
@@ -318,7 +318,7 @@ test('the real address check refuses this local server, whatever the name', asyn
     hits.length = 0;
     handler = (req, res) => json(res, {});
     for (const address of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
-        const c = createClient({ resolve: async () => [{ address, family: net.isIP(address) }], ca: certs.ca, port, keepAlive: false, hatch: null, log: quiet });
+        const c = createClient({ resolve: async () => [{ address, family: net.isIP(address) }], ca: certs.ca, port, hatch: null, deny: [], log: quiet });
         await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', { key: 'k' }), 502, /loopback|IPv4-mapped/);
         c.close();
     }
@@ -388,4 +388,198 @@ test('concurrency: at most perOrigin requests to one server at once; the rest wa
     assert.deepEqual(results.map(r => r.status), ['fulfilled', 'fulfilled', 'rejected']);
     assert.equal(results[2].reason.status, 503);
     c.close(); d.close();
+});
+
+// ── Review fixes (2026-12-03): every way a request can end gives its slot back ──
+
+const tls = require('node:tls');
+// A TLS server that answers with raw bytes (`onRequest(socket, firstData)`),
+// for answers Node's own http server would never send.
+async function rawServer(onRequest) {
+    const srv = tls.createServer(certs.certs['photos.example.org'], s => {
+        s.on('error', () => {});
+        s.once('data', d => onRequest(s, String(d)));
+    });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    return { port: srv.address().port, close: () => new Promise(r => srv.close(r)), srv };
+}
+const settles = (p, ms) => Promise.race([p.then(() => 'resolved', e => e), new Promise(r => setTimeout(() => r('NOT SETTLED'), ms))]);
+
+test('a 101 answer, a socket closed before answering, and a 1xx flood all end the request and free the slot', async () => {
+    const cases = {
+        upgrade: s => s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'),
+        closed: s => s.destroy(),
+        halfClosed: s => s.end(),
+        flood: s => { const t = setInterval(() => { if (s.destroyed) return clearInterval(t); s.write('HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n'); }, 20); s.on('close', () => clearInterval(t)); },
+    };
+    for (const [name, answer] of Object.entries(cases)) {
+        const raw = await rawServer(answer);
+        // Generous deadlines: the request must end by itself, well before them.
+        const c = createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: ip => (ip === '127.0.0.1' ? null : addressProblem(ip)),
+            ca: certs.ca, port: raw.port, hatch: null, deny: [], log: quiet, limits: { ...LIMITS, global: 2, perOrigin: 2, headersMs: 5000, bodyMs: 8000 } });
+        const outcomes = await Promise.all([1, 2].map(() => settles(c.get(ORIGIN, '/api/shared-links/me', { key: 'k' }), 3000)));
+        for (const o of outcomes) assert.ok(o instanceof FetchError && o.status === 502, `${name}: ${o?.reason || o}`);
+        assert.equal(c._state().active, 0, `${name}: both slots are free again`);
+        // And the client still works for an innocent server.
+        handler = (req, res) => json(res, { ok: true });
+        const good = createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: ip => (ip === '127.0.0.1' ? null : addressProblem(ip)),
+            ca: certs.ca, port, hatch: null, deny: [], log: quiet });
+        assert.deepEqual(await good.get(ORIGIN, '/api/x', {}), { ok: true });
+        c.close(); good.close();
+        raw.srv.close();
+    }
+});
+
+test('even when Node reports nothing, the deadline ends the request and frees the slot', async () => {
+    // Headers sent, then silence: no event will ever come.
+    const raw = await rawServer(s => s.write('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{'));
+    const c = createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: () => null,
+        ca: certs.ca, port: raw.port, hatch: null, deny: [], log: quiet, limits: { ...LIMITS, headersMs: 300, bodyMs: 600 } });
+    const o = await settles(c.get(ORIGIN, '/api/x', {}), 2000);
+    assert.ok(o instanceof FetchError && o.status === 504, String(o?.reason || o));
+    assert.equal(c._state().active, 0);
+    c.close();
+    raw.srv.close();
+});
+
+test('a server that answers fast but drips its body opens the breaker', async () => {
+    handler = (req, res) => { res.writeHead(200, { 'content-type': req.url.includes('thumbnail') ? 'image/jpeg' : 'application/json' }); res.write(req.url.includes('thumbnail') ? Buffer.alloc(10) : '{'); };
+    hits.length = 0;
+    const c = localClient({ limits: { headersMs: 300, bodyMs: 400, breakerFailures: 2 } });
+    await rejectsWith(c.get(ORIGIN, '/api/x', {}), 504, /timeout \(body\)/);
+    const img = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
+    const reader = img.body.getReader();
+    await assert.rejects((async () => { for (;;) { const { done } = await reader.read(); if (done) return; } })());
+    await rejectsWith(c.get(ORIGIN, '/api/x', {}), 503, /tries again/);
+    assert.equal(hits.length, 2, 'the third was not sent');
+    assert.equal(c._state().active, 0);
+    c.close();
+    server.closeAllConnections();
+});
+
+test('a browser reading slowly is not the server\'s fault; walking away frees the slot', async () => {
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end(Buffer.alloc(4 * 1024 * 1024)); };
+    const c = localClient({ limits: { bodyMs: 500, breakerFailures: 1 } });
+    // Never read: the stream backs up, the deadline ends it, no blame.
+    const img = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 8 * 1024 * 1024 });
+    await new Promise(r => setTimeout(r, 800));
+    assert.equal(c._state().active, 0);
+    assert.equal(c._state().breakers.size, 0, 'not counted against the server');
+    // Read a bit, then cancel.
+    const img2 = await c.get(ORIGIN, '/api/assets/a/thumbnail', {}, { kind: 'image', maxBytes: 8 * 1024 * 1024 });
+    const reader = img2.body.getReader();
+    await reader.read();
+    await reader.cancel();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(c._state().active, 0);
+    assert.equal(c._state().breakers.size, 0);
+    void img;
+    c.close();
+});
+
+test('many servers one after another: no waiting on idle connections', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `h${i}.example.org`);
+    const many = makeCerts(names);
+    const contexts = Object.fromEntries(names.map(n => [n, tls.createSecureContext(many.certs[n])]));
+    const srv = https.createServer({ ...many.certs[names[0]], SNICallback: (n, cb) => cb(null, contexts[n]) }, (req, res) => json(res, {}));
+    srv.keepAliveTimeout = 120_000; // the server would happily keep them open
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const c = createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: () => null,
+        ca: many.ca, port: srv.address().port, hatch: null, deny: [], log: quiet, limits: { ...LIMITS, global: 8 } });
+    for (const n of names) {
+        const t = Date.now();
+        await c.get(`https://${n}`, '/api/x', {});
+        assert.ok(Date.now() - t < 2000, `${n} took ${Date.now() - t} ms`);
+    }
+    c.close();
+    srv.closeAllConnections();
+    await new Promise(r => srv.close(r));
+    fs.rmSync(many.dir, { recursive: true, force: true });
+});
+
+test('breakers of quiet servers are forgotten', async () => {
+    handler = (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); };
+    const c = localClient({ limits: { breakerFailures: 1, breakerOpenMs: 1 } });
+    const realNow = Date.now;
+    try {
+        await rejectsWith(c.get('https://one.example.org', '/api/x', {}), 502);
+        assert.equal(c._state().breakers.size, 1);
+        Date.now = () => realNow() + 120_000; // two minutes later
+        await rejectsWith(c.get('https://two.example.org', '/api/x', {}), 502);
+        assert.deepEqual([...c._state().breakers.keys()], ['https://two.example.org']);
+    } finally {
+        Date.now = realNow;
+    }
+    c.close();
+});
+
+// ── Addresses that are global but Jonas's own (IMMICH_EXTERNAL_DENY) ──
+
+test('deny list: parsed strictly; its ranges are refused like private ones', async () => {
+    const { parseDenyList, deniedBy } = ext;
+    const nets = parseDenyList(' 2a02:1812:1422:9800::/64 , 81.82.83.84 ,198.51.100.0/24');
+    assert.equal(nets.length, 3);
+    assert.match(deniedBy('2a02:1812:1422:9800:1234:5678:9abc:def0', nets), /denied/);
+    assert.match(deniedBy('81.82.83.84', nets), /denied/);
+    assert.equal(deniedBy('81.82.83.85', nets), null);
+    assert.equal(deniedBy('2a02:1812:1422:9801::1', nets), null);
+    assert.deepEqual(parseDenyList(''), []);
+    assert.deepEqual(parseDenyList(undefined), []);
+    for (const bad of ['nonsense', '2a02:1812:1422:9800::/129', '1.2.3.4/33', '1.2.3.4/0', '1.2.3', '1.2.3.4,', '1.2.3.4/24/1', 'fe80::1%eth0/64', 'example.org', '1.2.3.4 5.6.7.8']) {
+        assert.throws(() => parseDenyList(bad), Error, bad);
+    }
+    // In the lookup: a global address in a denied range is refused.
+    const r = await lookupOnce(guardedLookup({ resolve: async () => [{ address: '2606:4700::1' }, { address: '2a02:1812:1422:9800::abcd' }], deny: nets }), 'photos.example.org');
+    assert.ok(r.err instanceof FetchError);
+    assert.match(r.err.reason, /denied/);
+    // And for a whole request: no packet reaches the server.
+    hits.length = 0;
+    handler = (req, res) => json(res, {});
+    const c = localClient({ deny: parseDenyList('127.0.0.1') });
+    await rejectsWith(c.get(ORIGIN, '/api/x', {}), 502, /denied/);
+    assert.equal(hits.length, 0);
+    c.close();
+    // A malformed list keeps the feature off (checked in a fresh process).
+    const { execFileSync } = require('node:child_process');
+    const probe = env => execFileSync(process.execPath, ['-e', "console.log(String(require('./externalImmich').configProblem()))"],
+        { cwd: require('node:path').join(__dirname, '..'), env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    assert.match(probe({ IMMICH_EXTERNAL_DENY: '10.0.0.0/8,oops' }), /IMMICH_EXTERNAL_DENY: .*oops/);
+    assert.equal(probe({ IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64' }), 'null');
+});
+
+// ── Proxies ──
+
+test('HTTPS_PROXY / NODE_USE_ENV_PROXY never route these requests through a proxy', async () => {
+    const http = require('node:http');
+    const { execFile } = require('node:child_process');
+    const seen = [];
+    const proxy = http.createServer((req, res) => { seen.push(`${req.method} ${req.url}`); res.end(); });
+    proxy.on('connect', (req, sock) => { seen.push(`CONNECT ${req.url}`); sock.destroy(); });
+    await new Promise(r => proxy.listen(0, '127.0.0.1', r));
+    const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+    handler = (req, res) => json(res, { direct: true });
+    // A child process, as the proxy settings are read when Node starts.
+    const script = `
+        const ext = require('./externalImmich');
+        const c = ext.createClient({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], classify: () => null,
+            ca: require('fs').readFileSync(process.env.CA), port: Number(process.env.PORT), hatch: null, deny: [], log: { warn() {} } });
+        c.get('https://photos.example.org', '/api/x', {}).then(b => { console.log(JSON.stringify(b)); process.exit(0); },
+            e => { console.log('ERR ' + e.reason); process.exit(0); });`;
+    const out = await new Promise((resolve, reject) => execFile(process.execPath, ['-e', script], {
+        cwd: require('node:path').join(__dirname, '..'),
+        env: { PATH: process.env.PATH, CA: certs.caFile, PORT: String(port), HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, NODE_USE_ENV_PROXY: '1', NO_PROXY: '' },
+        timeout: 10_000,
+    }, (err, stdout) => (err ? reject(err) : resolve(stdout.trim()))));
+    assert.equal(out, '{"direct":true}');
+    assert.deepEqual(seen, [], 'the proxy was never asked');
+    // Control: under the same settings Node's global agent DOES use the proxy
+    // (Node 24+, where NODE_USE_ENV_PROXY exists), so the check above means
+    // something.
+    if (Number(process.versions.node.split('.')[0]) >= 24) {
+        await new Promise(resolve => execFile(process.execPath, ['-e', "require('https').get('https://photos.example.org/x', () => {}).on('error', () => process.exit(0))"], {
+            env: { PATH: process.env.PATH, HTTPS_PROXY: proxyUrl, NODE_USE_ENV_PROXY: '1', NO_PROXY: '' }, timeout: 10_000,
+        }, resolve));
+        assert.deepEqual(seen, ['CONNECT photos.example.org:443'], 'the global agent would have gone through the proxy');
+    }
+    proxy.close();
 });
