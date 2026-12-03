@@ -140,7 +140,8 @@ function makeDeletionList() {
 
 // The API itself, from this checkout, against the test database.
 // `deletion`: account deletion on, with its own deletion list.
-async function startApi({ deletion = false } = {}) {
+// `env`: more settings for this file's API (e.g. a fake Immich).
+async function startApi({ deletion = false, env: extraEnv = {} } = {}) {
     // Something already answering here would be tested instead of this
     // checkout (e.g. the API of a run that was cut off): refuse.
     const busy = await fetch(`${BASE}/health`).then(() => true, () => false);
@@ -165,13 +166,15 @@ async function startApi({ deletion = false } = {}) {
         APP_URL: 'http://localhost', RP_ORIGIN: 'http://localhost', RP_ID: 'localhost',
         UPLOAD_DIR: path.join(workDir, 'uploads'), UPLOAD_MIN_FREE_MB: '1',
         ...(deletionList ? { DELETION_LIST_FILE: deletionList } : {}),
+        ...extraEnv,
     };
     await spawnApi();
 }
 
 // Starts the API process with the current settings and waits for /health.
+let output = [];
 async function spawnApi() {
-    const output = [];
+    output = [];
     proc = spawn(process.execPath, ['index.js'], {
         cwd: API_DIR,
         env,
@@ -195,9 +198,11 @@ async function killApi() {
 }
 
 // The same API stopped and started again, same data, settings and secret:
-// what a restart (or a restore followed by one) does.
-async function restartApi() {
+// what a restart (or a restore followed by one) does. `changes`: settings
+// to change for it (e.g. a switch turned off), kept for later restarts.
+async function restartApi(changes = {}) {
     await killApi();
+    env = { ...env, ...changes };
     await spawnApi();
 }
 
@@ -251,5 +256,7 @@ async function balances(as, groupId) {
 const testSecret = () => secret;
 const deletionListFile = () => deletionList;
 const uploadDir = () => path.join(workDir, 'uploads');
+// What the API has logged since it last started.
+const apiLog = () => output.join('');
 
-module.exports = { setup, stopApi, restartApi, createUser, createGroup, addExpense, balances, client, run, mailbox, testSecret, deletionListFile, uploadDir, BASE, DATES, RATES };
+module.exports = { setup, stopApi, restartApi, createUser, createGroup, addExpense, balances, client, run, mailbox, testSecret, deletionListFile, uploadDir, apiLog, BASE, DATES, RATES };

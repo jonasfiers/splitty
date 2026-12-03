@@ -20,7 +20,7 @@ router.get('/:token', async (req, res) => {
             at: p.at, lat: p.lat, lon: p.lon, ratio: p.ratio, video: p.video, id: p.id, album: p.album,
             thumb: `/follow/${token}/photos/${p.album}/${p.id}/thumbnail`,
             preview: `/follow/${token}/photos/${p.album}/${p.id}/preview`,
-            ...(p.video ? { play: `/follow/${token}/photos/${p.album}/${p.id}/video` } : {}),
+            ...(p.video && !p.still ? { play: `/follow/${token}/photos/${p.album}/${p.id}/video` } : {}),
         });
         res.json({ ...view, photos: view.photos.map(shape), cover: view.cover ? shape(view.cover) : null });
     } catch (err) {
@@ -103,7 +103,7 @@ router.get('/:token/photos/:albumId/:assetId/:size', async (req, res, next) => {
         const upstream = await tripPhotos.thumbnail(album, assetId, size);
         const type = upstream.headers.get('content-type') || '';
         if (!type.startsWith('image/')) return res.status(502).end();
-        res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+        res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
         const len = upstream.headers.get('content-length');
         if (len) res.set('Content-Length', len);
         Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);

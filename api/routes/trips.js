@@ -225,7 +225,9 @@ router.get('/photos/:albumId/:assetId/:size', async (req, res, next) => {
         const upstream = await tripPhotos.thumbnail(album, assetId, size);
         const type = upstream.headers.get('content-type') || '';
         if (!type.startsWith('image/')) return res.status(502).end();
-        res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+        // The sandbox CSP: even if an image type slipped through that a
+        // browser would run, opened directly it could not script Splitty.
+        res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
         const len = upstream.headers.get('content-length');
         if (len) res.set('Content-Length', len);
         Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
@@ -293,12 +295,15 @@ router.get('/:id/photos', async (req, res) => {
         const sigs = new Map(result.albums.map(a => [a.id, photoSig(a.id)]));
         res.json({
             enabled: true,
+            // Links to other Immich servers are accepted (IMMICH_EXTERNAL=on).
+            otherServers: tripPhotos.externalOn(),
             albums: result.albums,
             photos: result.photos.map(p => ({
                 ...p,
                 thumb: `/trips/photos/${p.album}/${p.id}/thumbnail?sig=${sigs.get(p.album)}`,
                 preview: `/trips/photos/${p.album}/${p.id}/preview?sig=${sigs.get(p.album)}`,
-                ...(p.video ? { play: `/trips/photos/${p.album}/${p.id}/video?sig=${sigs.get(p.album)}` } : {}),
+                // `still`: another server's video, shown as its still only.
+                ...(p.video && !p.still ? { play: `/trips/photos/${p.album}/${p.id}/video?sig=${sigs.get(p.album)}` } : {}),
             })),
         });
     } catch (err) { photoError(res, err, 'list'); }
