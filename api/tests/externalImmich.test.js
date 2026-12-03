@@ -1,0 +1,391 @@
+// The guard for other Immich servers (externalImmich.js, 2026-12-03), in
+// this process, without the API: which addresses count as public, which
+// links are refused, and what a request does against a local https server
+// that misbehaves (redirects, wrong types, too much, too slow, a changing DNS
+// answer). The local server is on 127.0.0.1, which the real address check
+// refuses; these tests make their own client whose `classify` lets exactly
+// 127.0.0.1 through, so everything else runs as in production.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const https = require('node:https');
+const net = require('node:net');
+const ext = require('../externalImmich');
+const { makeCerts } = require('./fakeImmich');
+
+const { addressProblem, hostnameProblem, parseExternalLink, testHatch, guardedLookup, createClient, FetchError, LIMITS } = ext;
+
+// ── Addresses ──
+
+test('addresses: only global unicast is public, in every notation', () => {
+    const notPublic = [
+        // IPv4 special-purpose
+        '0.0.0.0', '0.1.2.3', '10.0.0.1', '10.255.255.255', '100.64.0.1', '100.100.100.100', '100.127.255.255',
+        '127.0.0.1', '127.255.255.254', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.0.0.8', '192.0.2.1',
+        '192.88.99.1', '192.168.0.1', '192.168.0.254', '198.18.0.1', '198.19.255.255', '198.51.100.7', '203.0.113.9',
+        '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255',
+        // IPv6 outside 2000::/3, and the special blocks inside it
+        '::', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:10.0.0.1', '::ffff:8.8.8.8',
+        '::127.0.0.1', '::0.0.0.1', '0::ffff:192.168.0.1', '64:ff9b::7f00:1', '64:ff9b::808:808', '64:ff9b:1::1',
+        '100::1', 'fc00::1', 'fd7a:115c:a1e0::1', 'fe80::1', 'FE80::abcd', 'febf::1', 'fec0::1', 'ff02::1', 'ff0e::1',
+        '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001:2::1', '2001:10::1', '2001:db8::1', '2001:DB8:ffff::1',
+        '2002:7f00:1::1', '2002:c0a8:1::1', '3fff::1', '2620:4f:8000::1', '4000::1', 'e000::1',
+        // not IP addresses at all, or odd notations a resolver never returns
+        '', 'localhost', '2130706433', '0x7f000001', '0177.0.0.1', '127.1', '127.0.0.01', '1.2.3.256', '1.2.3',
+        'fe80::1%eth0', '::1%1', '1:2:3:4:5:6:7:8:9', '[::1]', ' 8.8.8.8',
+    ];
+    for (const ip of notPublic) assert.ok(addressProblem(ip), `${ip} must not count as public`);
+    const isPublic = ['8.8.8.8', '1.1.1.1', '93.184.216.34', '100.63.255.255', '100.128.0.0', '172.15.255.255', '172.32.0.0',
+        '192.167.255.255', '192.169.0.0', '198.17.255.255', '198.20.0.0', '223.255.255.255', '11.0.0.1',
+        '2606:4700:4700::1111', '2a00:1450:4001:82f::200e', '2001:4860:4860::8888', '2001:200::1', '2c0f:fb50::1'];
+    for (const ip of isPublic) assert.equal(addressProblem(ip), null, `${ip} is public`);
+    assert.match(addressProblem('100.101.102.103'), /Tailscale/);
+    assert.match(addressProblem('::ffff:192.168.0.1'), /IPv4-mapped/);
+    assert.match(addressProblem('64:ff9b::c0a8:1'), /NAT64/);
+});
+
+// ── Links ──
+
+test('links: only https on 443 to a real public name, as a shared-album path', () => {
+    const ok = parseExternalLink(' https://Photos.Example.org/share/AbC_123-x ');
+    assert.deepEqual(ok, { origin: 'https://photos.example.org', hostname: 'photos.example.org', shareKey: 'AbC_123-x' });
+    assert.deepEqual(parseExternalLink('https://photos.example.org:443/s/my-trip/'), { origin: 'https://photos.example.org', hostname: 'photos.example.org', shareSlug: 'my-trip' });
+    assert.equal(parseExternalLink('https://bücher.ch/share/k').origin, 'https://xn--bcher-kva.ch', 'international names as punycode');
+
+    const refused = [
+        'http://photos.example.org/share/k',
+        'ftp://photos.example.org/share/k',
+        'https://photos.example.org:8443/share/k',
+        'https://photos.example.org:80/share/k',
+        'https://user:pw@photos.example.org/share/k',
+        'https://user@photos.example.org/share/k',
+        'https://127.0.0.1/share/k',
+        'https://2130706433/share/k',         // decimal
+        'https://0x7f000001/share/k',         // hex
+        'https://0177.0.0.1/share/k',         // octal
+        'https://0x7f.1/share/k',             // mixed short form
+        'https://127.1/share/k',
+        'https://192.168.0.254/share/k',
+        'https://100.100.100.100/share/k',
+        'https://[::1]/share/k',
+        'https://[::ffff:127.0.0.1]/share/k',
+        'https://[fd7a:115c:a1e0::1]/share/k',
+        'https://[2606:4700:4700::1111]/share/k', // even a public IPv6 literal: names only
+        'https://8.8.8.8/share/k',               // ... and a public IPv4 literal
+        'https://localhost/share/k',
+        'https://immich.localhost/share/k',
+        'https://immich.local/share/k',
+        'https://immich.internal/share/k',
+        'https://immich.lan/share/k',
+        'https://router.home.arpa/share/k',
+        'https://1.0.0.127.in-addr.arpa/share/k',
+        'https://immich/share/k',              // one label: the resolver's search domain would be tried
+        'https://photos.example.org./share/k',  // trailing dot
+        'https://photos.example.123/share/k',
+        'https://-bad.example.org/share/k',
+        `https://${'a'.repeat(64)}.example.org/share/k`,
+        `https://${'a.'.repeat(130)}org/share/k`,
+        'https://photos.example.org/',
+        'https://photos.example.org/albums/123',
+        'https://photos.example.org/api/shared-links/me',
+        'https://photos.example.org/share/k/extra',
+        'https://photos.example.org/share/a%2F..%2Fadmin',
+        'https://photos.example.org/share/' + 'k'.repeat(201),
+        'https://photos.example.org/share/../../api/users',
+        `https://photos.example.org/share/${'k'.repeat(3000)}`,
+        'not a link', '', null, undefined, 42,
+    ];
+    for (const link of refused) {
+        assert.throws(() => parseExternalLink(link), e => e instanceof FetchError && e.status === 400, String(link));
+    }
+});
+
+test('hostnames: names only, at least two labels, no local-only names', () => {
+    for (const h of ['photos.example.org', 'a.b.c.example.com', 'immich.xn--p1ai', 'x1.io']) assert.equal(hostnameProblem(h), null, h);
+    for (const h of ['127.0.0.1', '[::1]', 'localhost', 'immich', 'a.local', 'b.test', 'c.invalid', 'd.onion', 'e.example', 'f.123', 'g.', '', 'h..org', 'a_b.org']) {
+        assert.ok(hostnameProblem(h), h);
+    }
+});
+
+// ── The test hatch ──
+
+test('the test hatch works only under the test harness with the test database', () => {
+    const spec = 'photos.example.org=127.0.0.1:44321';
+    const harness = { NODE_ENV: 'test', NEO4J_URI: 'bolt://127.0.0.1:7697', SPLITTY_TEST_IMMICH_HOST: spec };
+    assert.deepEqual(testHatch(harness), { hostname: 'photos.example.org', port: 44321 });
+    // Production-like settings: ignored.
+    for (const env of [
+        { ...harness, NODE_ENV: 'production' },
+        { ...harness, NODE_ENV: undefined },
+        { ...harness, NEO4J_URI: 'bolt://localhost:7687' },
+        { ...harness, NEO4J_URI: 'bolt://127.0.0.1:7687' },
+        { ...harness, NEO4J_URI: undefined },
+        { NEO4J_URI: 'bolt://127.0.0.1:7697', SPLITTY_TEST_IMMICH_HOST: spec },
+    ]) assert.equal(testHatch(env), null, JSON.stringify(env));
+    // Only to 127.0.0.1, only a public-looking name, only a real port.
+    for (const bad of ['photos.example.org=10.0.0.1:44321', 'photos.example.org=192.168.0.254:2283', 'localhost=127.0.0.1:44321',
+        'photos.example.org=127.0.0.1:99999', 'photos.example.org=127.0.0.1:80', 'photos.example.org=127.0.0.1', '=127.0.0.1:44321',
+        'photos.example.org=127.0.0.1:44321,other.org=127.0.0.1:1234']) {
+        assert.equal(testHatch({ ...harness, SPLITTY_TEST_IMMICH_HOST: bad }), null, bad);
+    }
+    // This test process is not the API under the harness: no hatch here.
+    const lookup = guardedLookup({ resolve: () => [{ address: '127.0.0.1', family: 4 }] });
+    return new Promise(done => lookup('photos.example.org', {}, err => { assert.ok(err instanceof FetchError); done(); }));
+});
+
+// ── The lookup: every address checked, then exactly those used ──
+
+const lookupOnce = (lookup, host, options = {}) => new Promise(resolve => lookup(host, options, (err, address, family) => resolve({ err, address, family })));
+
+test('lookup: refuses if any address is not public; hands over exactly the checked ones', async () => {
+    const answers = list => ({ resolve: async () => list.map(address => ({ address, family: net.isIP(address) })) });
+    let r = await lookupOnce(guardedLookup(answers(['8.8.8.8', '192.168.0.254'])), 'photos.example.org');
+    assert.ok(r.err instanceof FetchError, 'one private address among public ones');
+    assert.match(r.err.reason, /192\.168\.0\.254/);
+    r = await lookupOnce(guardedLookup(answers(['2606:4700::1', 'fd7a:115c:a1e0::5'])), 'photos.example.org');
+    assert.ok(r.err, 'one tailnet IPv6 address');
+    r = await lookupOnce(guardedLookup(answers(['::ffff:127.0.0.1'])), 'photos.example.org');
+    assert.ok(r.err, 'IPv4-mapped loopback');
+    r = await lookupOnce(guardedLookup(answers([])), 'photos.example.org');
+    assert.ok(r.err, 'no address');
+    r = await lookupOnce(guardedLookup(answers(['not-an-ip'])), 'photos.example.org');
+    assert.ok(r.err, 'garbage from the resolver');
+    r = await lookupOnce(guardedLookup({ resolve: async () => { throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' }); } }), 'photos.example.org');
+    assert.ok(r.err instanceof FetchError);
+    r = await lookupOnce(guardedLookup(answers(['8.8.8.8'])), 'localhost');
+    assert.ok(r.err, 'a local-only name is refused before resolving');
+
+    r = await lookupOnce(guardedLookup(answers(['8.8.8.8', '2606:4700::1'])), 'photos.example.org');
+    assert.deepEqual([r.err, r.address, r.family], [null, '8.8.8.8', 4]);
+    r = await lookupOnce(guardedLookup(answers(['8.8.8.8', '2606:4700::1'])), 'photos.example.org', { all: true });
+    assert.deepEqual(r.address, [{ address: '8.8.8.8', family: 4 }, { address: '2606:4700::1', family: 6 }]);
+});
+
+// ── Requests against a local https server ──
+
+let certs, server, hits, port, handler;
+before(async () => {
+    certs = makeCerts(['photos.example.org']);
+    hits = [];
+    server = https.createServer(certs.certs['photos.example.org'], (req, res) => { hits.push(req.url); handler(req, res); });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    port = server.address().port;
+});
+after(async () => {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+    fs.rmSync(certs.dir, { recursive: true, force: true });
+});
+
+const ORIGIN = 'https://photos.example.org';
+const quiet = { warn() {}, log() {} };
+// A client whose only difference from production: 127.0.0.1 counts as public.
+function localClient({ resolve, limits = {}, ca = certs.ca, ...rest } = {}) {
+    return createClient({
+        resolve: resolve || (async () => [{ address: '127.0.0.1', family: 4 }]),
+        classify: ip => (ip === '127.0.0.1' ? null : addressProblem(ip)),
+        ca, port, keepAlive: false, hatch: null, log: quiet,
+        limits: { ...LIMITS, connectMs: 2000, headersMs: 1500, bodyMs: 2500, ...limits },
+        ...rest,
+    });
+}
+const json = (res, body, headers = {}) => { res.writeHead(200, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+const rejectsWith = (p, status, re) => assert.rejects(p, e => e instanceof FetchError && e.status === status && (!re || re.test(`${e.message} ${e.reason}`)));
+
+test('a normal JSON answer, with the key only in the query string', async () => {
+    hits.length = 0;
+    handler = (req, res) => json(res, { type: 'ALBUM', url: req.url, host: req.headers.host });
+    const c = localClient();
+    const body = await c.get(ORIGIN, '/api/shared-links/me', { key: 'SECRET' });
+    assert.equal(body.type, 'ALBUM');
+    assert.equal(body.url, '/api/shared-links/me?key=SECRET');
+    assert.equal(body.host, `photos.example.org:${port}`, 'Host is the name, not the address');
+    c.close();
+});
+
+test('the certificate must be valid for the name: wrong name or unknown CA is refused', async () => {
+    handler = (req, res) => json(res, {});
+    hits.length = 0;
+    // The name resolves to the server, but its certificate is for photos.example.org.
+    const c = localClient();
+    await rejectsWith(c.get('https://other.example.org', '/api/shared-links/me', { key: 'k' }), 502, /certificate/);
+    // The system's CAs do not know the tests' CA.
+    const d = localClient({ ca: null });
+    await rejectsWith(d.get(ORIGIN, '/api/shared-links/me', { key: 'k' }), 502, /certificate/);
+    assert.equal(hits.length, 0, 'no request got through');
+    c.close(); d.close();
+});
+
+test('redirects are never followed', async () => {
+    const target = [];
+    const other = https.createServer(certs.certs['photos.example.org'], (req, res) => { target.push(req.url); json(res, {}); });
+    await new Promise(r => other.listen(0, '127.0.0.1', r));
+    try {
+        for (const status of [301, 302, 303, 307, 308]) {
+            hits.length = 0;
+            handler = (req, res) => { res.writeHead(status, { location: `https://photos.example.org:${other.address().port}/api/x`, 'content-type': 'application/json' }); res.end('{}'); };
+            const c = localClient();
+            await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', { key: 'k' }), 502, /redirect/);
+            await rejectsWith(c.get(ORIGIN, '/api/assets/abc/thumbnail', { key: 'k' }, { kind: 'image', maxBytes: 1000 }), 502, /redirect/);
+            assert.equal(hits.length, 2);
+            c.close();
+        }
+        assert.equal(target.length, 0, 'the redirect target was never asked');
+    } finally {
+        other.closeAllConnections();
+        await new Promise(r => other.close(r));
+    }
+});
+
+test('JSON: content type, encoding and size are checked', async () => {
+    const c = localClient({ limits: { breakerFailures: 100 } });
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 502, /content-type/);
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' }); res.end('xx'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 502, /content-encoding/);
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '999999999' }); res.end('{}'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}, { maxBytes: 1000 }), 502, /content-length/);
+    // No length given: counted while reading.
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('['); for (let i = 0; i < 200; i++) res.write('"xxxxxxxxxx",'); res.end('0]'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}, { maxBytes: 1000 }), 502, /body over/);
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{not json'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 502, /invalid JSON/);
+    handler = (req, res) => { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{}'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 410);
+    handler = (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); };
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 502, /status 500/);
+    c.close();
+});
+
+test('images: only raster types, never SVG or HTML; capped in size', async () => {
+    const c = localClient({ limits: { breakerFailures: 100 } });
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/png' }); res.end(png); };
+    const ok = await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
+    assert.equal(ok.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png);
+    for (const type of ['image/svg+xml', 'image/svg+xml; charset=utf-8', 'text/html', 'application/octet-stream', 'video/mp4', 'image/x-icon', '']) {
+        handler = (req, res) => { res.writeHead(200, type ? { 'content-type': type } : {}); res.end('<svg onload="alert(1)"/>'); };
+        await rejectsWith(c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 502, /content-type/);
+    }
+    // Declared too big: refused before the body.
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': '5000' }); res.end(Buffer.alloc(5000)); };
+    await rejectsWith(c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 }), 502, /content-length/);
+    // Not declared: the stream is cut at the cap.
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.write(Buffer.alloc(800)); res.end(Buffer.alloc(800)); };
+    const big = await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
+    await assert.rejects(big.arrayBuffer());
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(c._state().active, 0, 'the slot is given back after a cut-off stream');
+    c.close();
+});
+
+test('timeouts: no answer, and an answer that never finishes', async () => {
+    const c = localClient({ limits: { headersMs: 300, bodyMs: 600, breakerFailures: 100 } });
+    handler = () => { /* never answers */ };
+    let t = Date.now();
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 504, /timeout \(headers\)/);
+    assert.ok(Date.now() - t < 1500);
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"a":'); };
+    t = Date.now();
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 504, /timeout \(body\)/);
+    assert.ok(Date.now() - t < 1500);
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.write(Buffer.alloc(10)); };
+    const img = await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 1000 });
+    await assert.rejects(img.arrayBuffer());
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(c._state().active, 0);
+    c.close();
+    server.closeAllConnections();
+});
+
+test('only /api paths from the fixed templates; only stored origins that pass the checks', async () => {
+    hits.length = 0;
+    handler = (req, res) => json(res, {});
+    const c = localClient();
+    for (const p of ['/api/../admin', '/api/assets/../../x', '/admin', '/api', '/api/x?y=1', '/api/x#y', '/api/%2e%2e/x', 'api/x', '//evil.example/api/x', '/api/a b']) {
+        await rejectsWith(c.get(ORIGIN, p, {}), 404, /path refused/);
+    }
+    for (const o of ['http://photos.example.org', 'https://127.0.0.1', 'https://[::1]', 'https://photos.example.org:8443', 'https://u@photos.example.org',
+        'https://localhost', 'https://photos.example.org/', 'https://photos.example.org/share/x', '', null]) {
+        await rejectsWith(c.get(o, '/api/shared-links/me', {}), 502, /not usable/);
+    }
+    assert.equal(hits.length, 0);
+    c.close();
+});
+
+test('the real address check refuses this local server, whatever the name', async () => {
+    hits.length = 0;
+    handler = (req, res) => json(res, {});
+    for (const address of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        const c = createClient({ resolve: async () => [{ address, family: net.isIP(address) }], ca: certs.ca, port, keepAlive: false, hatch: null, log: quiet });
+        await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', { key: 'k' }), 502, /loopback|IPv4-mapped/);
+        c.close();
+    }
+    assert.equal(hits.length, 0, 'not one request reached it');
+});
+
+test('DNS rebinding: each connection is checked on its own answer, and connects to exactly that', async () => {
+    hits.length = 0;
+    handler = (req, res) => json(res, { ok: true });
+    // A name that answers "public" (127.0.0.1 counts as public here) first,
+    // then a LAN address: the classic rebinding trick.
+    const answers = ['127.0.0.1', '192.168.0.254', '127.0.0.1'];
+    let asked = 0;
+    const c = localClient({ resolve: async () => [{ address: answers[asked++], family: 4 }] });
+    assert.deepEqual(await c.get(ORIGIN, '/api/shared-links/me', {}), { ok: true });
+    assert.equal(asked, 1, 'one lookup for one connection: none between check and connect');
+    await rejectsWith(c.get(ORIGIN, '/api/shared-links/me', {}), 502, /192\.168\.0\.254 is private/);
+    assert.equal(asked, 2);
+    assert.equal(hits.length, 1, 'the rebound request never reached anything');
+    // Mixed answers (one public, one private) are refused as a whole.
+    let mixedAsked = 0;
+    const d = localClient({ resolve: async () => { mixedAsked++; return [{ address: '127.0.0.1' }, { address: '10.1.2.3' }]; } });
+    await rejectsWith(d.get(ORIGIN, '/api/shared-links/me', {}), 502, /10\.1\.2\.3/);
+    assert.equal(hits.length, 1);
+    assert.equal(mixedAsked, 1);
+    c.close(); d.close();
+});
+
+test('the connection goes to the checked address only (no second lookup by Node)', async () => {
+    // If anything resolved the name again, it would use the system resolver
+    // and fail (photos.example.org is not 127.0.0.1 in real DNS). The request
+    // succeeding with the hook's answer shows the hook is the only lookup.
+    hits.length = 0;
+    handler = (req, res) => json(res, { ok: 1 });
+    const seen = [];
+    const c = localClient({ resolve: async h => { seen.push(h); return [{ address: '127.0.0.1', family: 4 }]; } });
+    await c.get(ORIGIN, '/api/x', {});
+    await c.get(ORIGIN, '/api/y', {});
+    assert.deepEqual(seen, ['photos.example.org', 'photos.example.org']);
+    assert.equal(hits.length, 2);
+    c.close();
+});
+
+test('circuit breaker: after repeated failures the server is left alone for a while', async () => {
+    hits.length = 0;
+    handler = (req, res) => { res.writeHead(502, { 'content-type': 'application/json' }); res.end('{}'); };
+    const c = localClient({ limits: { breakerFailures: 3, breakerOpenMs: 60_000 } });
+    for (let i = 0; i < 3; i++) await rejectsWith(c.get(ORIGIN, '/api/x', {}), 502);
+    await rejectsWith(c.get(ORIGIN, '/api/x', {}), 503, /tries again/);
+    assert.equal(hits.length, 3, 'the fourth was not sent');
+    // A revoked link (401) or a missing photo (404) is not the server failing.
+    const d = localClient({ limits: { breakerFailures: 2 } });
+    handler = (req, res) => { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{}'); };
+    for (let i = 0; i < 4; i++) await rejectsWith(d.get(ORIGIN, '/api/x', {}), 404);
+    c.close(); d.close();
+});
+
+test('concurrency: at most perOrigin requests to one server at once; the rest wait', async () => {
+    let now = 0, max = 0;
+    handler = (req, res) => { now++; max = Math.max(max, now); setTimeout(() => { now--; json(res, {}); }, 100); };
+    const c = localClient({ limits: { perOrigin: 2, global: 3 } });
+    await Promise.all(Array.from({ length: 7 }, () => c.get(ORIGIN, '/api/x', {})));
+    assert.equal(max, 2);
+    // A full queue answers 503 at once.
+    const d = localClient({ limits: { perOrigin: 1, global: 1, maxQueue: 1, queueMs: 5000 } });
+    const results = await Promise.allSettled([d.get(ORIGIN, '/api/x', {}), d.get(ORIGIN, '/api/x', {}), d.get(ORIGIN, '/api/x', {})]);
+    assert.deepEqual(results.map(r => r.status), ['fulfilled', 'fulfilled', 'rejected']);
+    assert.equal(results[2].reason.status, 503);
+    c.close(); d.close();
+});
