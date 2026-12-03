@@ -88,7 +88,9 @@ const purgeExpiredTokens = async () => {
         console.error('Expired token purge failed:', err.message);
     }
 };
-purgeExpiredTokens();
+// The first run is awaited before listening (below): tokens stored before
+// hashing must be hashed before a reset link can be looked up by its hash.
+const firstPurge = purgeExpiredTokens();
 setInterval(purgeExpiredTokens, 24 * 60 * 60 * 1000).unref();
 
 // KEEP LISTENING ON PORTS
@@ -98,6 +100,7 @@ setInterval(purgeExpiredTokens, 24 * 60 * 60 * 1000).unref();
 // served. A list that cannot be read stops the API (systemd restarts it).
 const accountDeletion = require('./accountDeletion');
 accountDeletion.reapplyAtStartup()
+    .then(() => firstPurge) // never rejects (it logs its own failures)
     .then(() => {
         accountDeletion.scheduleReapply();
         app.listen(PORT, () => {
