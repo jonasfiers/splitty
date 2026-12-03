@@ -31,8 +31,9 @@ const PUBLIC_ORIGIN = (() => {
     try { return new URL(process.env.IMMICH_PUBLIC_URL).origin; } catch { return null; }
 })();
 const ownEnabled = () => Boolean(INTERNAL && PUBLIC_ORIGIN);
-// The kill switch for other servers: exactly "on", read on every use.
-const externalOn = () => process.env.IMMICH_EXTERNAL === 'on';
+// The kill switch for other servers: exactly "on", read on every use, and
+// never on while IMMICH_EXTERNAL_DENY is malformed (externalImmich.js).
+const externalOn = () => process.env.IMMICH_EXTERNAL === 'on' && !external.configProblem();
 const enabled = () => ownEnabled() || externalOn();
 
 const TIMEOUT_MS = 10_000;
@@ -48,7 +49,8 @@ const EXTERNAL_MAX = { json: 4 * 1024 * 1024, thumbnail: 2 * 1024 * 1024, previe
 const EXTERNAL_ADDS = { limit: 10, windowMs: 15 * 60_000 };
 
 class PhotoError extends Error {
-    constructor(message, status = 400) { super(message); this.status = status; }
+    // `transient`: busy or switched off, worth retrying in a few seconds.
+    constructor(message, status = 400, { transient = false } = {}) { super(message); this.status = status; this.transient = transient; }
 }
 
 // The key (or slug) in a shared link, and for another server its origin:
@@ -93,14 +95,24 @@ async function immich(path, auth, params = {}, { raw = false, maxBytes } = {}) {
 
 // The same request to another Immich server, through externalImmich.js; the
 // kill switch is checked here, so it holds for every kind of read.
+//
+// Whatever goes wrong on the way (no such name, an address that is not
+// public or is denied, a closed port, a bad certificate, a redirect, a
+// timeout, an answer that is not Immich's), members get ONE message and
+// status: different ones would let a member probe which addresses answer on
+// port 443 from Splitty's server. The details go to the log (without keys).
+// Only answers that need a real Immich behind a valid certificate keep
+// their own message: the link refused (410) or a photo not found (404).
+const UNREACHABLE = 'That Immich server could not be reached, or did not answer like an Immich server.';
 async function externalImmich(path, auth, params, { raw, maxBytes }) {
-    if (!externalOn()) throw new PhotoError('Albums from other Immich servers are switched off on this server.', 503);
+    if (!externalOn()) throw new PhotoError('Albums from other Immich servers are switched off on this server.', 503, { transient: true });
     try {
         return await external.client().get(auth.origin, `/api${path}`, { ...params, ...authQuery(auth) },
             raw ? { kind: 'image', maxBytes } : { kind: 'json', maxBytes: EXTERNAL_MAX.json });
     } catch (err) {
-        if (err instanceof external.FetchError) throw new PhotoError(err.message, err.status);
-        throw err;
+        if (!(err instanceof external.FetchError)) throw err;
+        if (err.status < 500) throw new PhotoError(err.message, err.status);
+        throw new PhotoError(UNREACHABLE, 502, { transient: err.status === 503 });
     }
 }
 
@@ -113,9 +125,9 @@ const cleanName = (name, origin) => {
 // What a shared link points at: { immichAlbumId, name }; only album links.
 async function describeLink(auth) {
     const link = await immich('/shared-links/me', auth);
-    if (auth.origin && (!link || typeof link !== 'object' || typeof link.type !== 'string')) throw new PhotoError('That does not look like an Immich shared link.', 502);
+    if (auth.origin && (!link || typeof link !== 'object' || typeof link.type !== 'string')) throw new PhotoError(UNREACHABLE, 502);
     if (link.type !== 'ALBUM' || !link.album?.id) throw new PhotoError('That link shares single photos, not an album. Share the album itself.');
-    if (auth.origin && !UUID.test(String(link.album.id))) throw new PhotoError('That does not look like an Immich shared album.', 502);
+    if (auth.origin && !UUID.test(String(link.album.id))) throw new PhotoError(UNREACHABLE, 502);
     return { immichAlbumId: link.album.id, name: auth.origin ? cleanName(link.album.albumName, auth.origin) : (link.album.albumName || 'Album').slice(0, 120) };
 }
 
@@ -143,6 +155,7 @@ async function fetchPhotos(album) {
     buckets = buckets.slice(0, MAX_BUCKETS);
     const photos = [];
     for (const b of buckets) {
+        if (photos.length >= MAX_PHOTOS) break; // no more requests once full
         const col = await immich('/timeline/bucket', auth, { ...params, timeBucket: b.timeBucket, withCoordinates: 'true' });
         if (strict && !Array.isArray(col?.id)) continue;
         for (let i = 0; i < (col.id || []).length && photos.length < MAX_PHOTOS; i++) {
@@ -191,11 +204,27 @@ const FRESH_EXTERNAL_FORCED_MS = 30_000;
 const cache = new Map(); // album node id -> { at, print, photos } | { at, error }
 // `fresh` reads it again regardless: starring a photo in Immich does not
 // change the album's state, so the follow sheet asks for this when it opens.
+// Reads in progress, per album: viewers arriving together (a follow link
+// shared in a group chat) wait for the same read instead of each starting one.
+const reading = new Map(); // album node id -> Promise<photos>
 async function photosOf(album, { fresh = false } = {}) {
+    const running = reading.get(album.id);
+    if (running) return running;
+    const read = readPhotos(album, { fresh }).finally(() => reading.delete(album.id));
+    reading.set(album.id, read);
+    return read;
+}
+
+// A broken link is remembered for a minute; being busy or switched off
+// (transient) for a few seconds only.
+const ERROR_TTL_MS = 60_000;
+const TRANSIENT_ERROR_TTL_MS = 5_000;
+async function readPhotos(album, { fresh }) {
     const cached = cache.get(album.id);
     const forced = fresh && !(album.origin && cached && Date.now() - cached.at < FRESH_EXTERNAL_FORCED_MS);
     const hit = forced ? null : cached;
-    if (hit && Date.now() - hit.at < (hit.error ? 60_000 : album.origin ? FRESH_EXTERNAL_MS : FRESH_MS)) {
+    const errorTtl = hit?.error?.transient ? TRANSIENT_ERROR_TTL_MS : ERROR_TTL_MS;
+    if (hit && Date.now() - hit.at < (hit.error ? errorTtl : album.origin ? FRESH_EXTERNAL_MS : FRESH_MS)) {
         if (hit.error) throw hit.error;
         return hit.photos;
     }

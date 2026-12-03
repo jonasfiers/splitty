@@ -42,13 +42,15 @@ function album({ key, slug, id, name, assets, extraIds = [], cover = null }) {
 
 // Starts the server on 127.0.0.1 (a free port). `tls`: { key, cert } for
 // https. `special`: { assetId: (req, res) => void } answers for one asset's
-// thumbnail, for redirects, wrong types and the like.
-async function startFakeImmich({ tls = null, albums = [], special = {} } = {}) {
+// thumbnail, for redirects, wrong types and the like. `specialKeys`:
+// { key: (req, res) => void } answers for every request with that key.
+async function startFakeImmich({ tls = null, albums = [], special = {}, specialKeys = {} } = {}) {
     const requests = [];
     const handler = (req, res) => {
         const url = new URL(req.url, 'http://x');
         const q = Object.fromEntries(url.searchParams);
         requests.push({ method: req.method, path: url.pathname, query: q, headers: req.headers });
+        if (q.key && specialKeys[q.key]) return specialKeys[q.key](req, res);
         const a = albums.find(x => (x.key && q.key === x.key) || (x.slug && q.slug === x.slug));
         const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
         if (!a) return json(401, { message: 'Invalid share key' });

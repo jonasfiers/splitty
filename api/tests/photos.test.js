@@ -43,6 +43,12 @@ before(async () => {
     ext = await startFakeImmich({
         tls: certs.certs['photos.example.org'],
         albums: [EXT_ALBUM],
+        // Links whose answers are not Immich's: refused with one message.
+        specialKeys: {
+            HTMLKEY: (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>router login</html>'); },
+            REDIRKEY: (req, res) => { res.writeHead(302, { location: `${own.url}/api/shared-links/me?key=OWNKEY` }); res.end(); },
+            BOOMKEY: (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
+        },
         special: {
             // Answers that must never reach the browser (or another server).
             [REDIRECT]: (req, res) => { res.writeHead(302, { location: `${own.url}/api/assets/${U(11)}/thumbnail?key=OWNKEY&size=preview`, 'content-type': 'image/webp' }); res.end(); },
@@ -249,6 +255,33 @@ test('switching it off stops all reads at once; own Immich carries on', async ()
     assert.equal(extRequests(), before, 'nothing was sent');
     // Removing it still works while switched off.
     assert.equal((await ann.api.del(`/trips/${tripId}/albums/${extAlbumId}`)).status, 200);
+});
+
+test('a malformed IMMICH_EXTERNAL_DENY keeps other servers off, whatever the switch says', async () => {
+    await restartApi({ IMMICH_EXTERNAL: 'on', IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64,oops' });
+    assert.match(apiLog(), /IMMICH_EXTERNAL_DENY: .*oops.*stay OFF/);
+    const before = extRequests();
+    assert.equal((await ann.api.get(`/trips/${tripId}/photos`)).body.otherServers, false);
+    const res = await ann.api.post(`/trips/${tripId}/albums`, { url: `${EXT}/share/EXTKEY` });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error, 'Only shared links from immich.home.example.net work for now.');
+    assert.equal(extRequests(), before);
+});
+
+test('anything but a real Immich answer gets one and the same message (no probing)', async () => {
+    await restartApi({ IMMICH_EXTERNAL: 'on', IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64' });
+    assert.equal((await ann.api.get(`/trips/${tripId}/photos`)).body.otherServers, true, 'a valid list leaves it on');
+    const answers = [];
+    for (const key of ['HTMLKEY', 'REDIRKEY', 'BOOMKEY']) {
+        const res = await ann.api.post(`/trips/${tripId}/albums`, { url: `${EXT}/share/${key}` });
+        answers.push(`${res.status} ${res.body.error}`);
+    }
+    assert.equal(new Set(answers).size, 1, answers.join(' / '));
+    assert.equal(answers[0], '502 That Immich server could not be reached, or did not answer like an Immich server.');
+    // The details are in the log, the keys are not.
+    assert.match(apiLog(), /photos\.example\.org: content-type text\/html/);
+    assert.match(apiLog(), /photos\.example\.org: redirect 302/);
+    assert.ok(!/HTMLKEY|REDIRKEY|BOOMKEY/.test(apiLog()));
 });
 
 test('adding from other servers is rate-limited per user', async () => {
