@@ -484,10 +484,18 @@ shown as stills, never streamed. Read the module's header before changing any of
   node; own albums have no `origin`. The log names the server when one is added
   (`journalctl -u splitty-api | grep 'reads from'`) and when one misbehaves; never the key.
 - **Home addresses that are "global":** the home IPv6 prefix and the router's public IPv4
-  pass the classifier, so list them in `IMMICH_EXTERNAL_DENY` (comma-separated addresses or
-  CIDRs, e.g. `2a02:1812:1422:9800::/64,<WAN IPv4>`). It is parsed strictly: one malformed
-  entry keeps other servers **off** (logged at start as `IMMICH_EXTERNAL_DENY: ...`). Set it
-  before switching the feature on; update it if the ISP changes the prefix or WAN address.
+  pass the classifier, so `IMMICH_EXTERNAL_DENY` is **required** (comma-separated addresses
+  or CIDRs, IPv4 written as IPv4, e.g. `2a02:1812:1422:9800::/64,<WAN IPv4>`). Unset, empty
+  or with one malformed entry, other servers stay **off** whatever `IMMICH_EXTERNAL` says
+  (logged at start). On top of it the API refuses the /64 of each of the host's own global
+  IPv6 addresses (and any global IPv4 it has), read at start and logged
+  (`also refusing this host's own ranges: ...`), so a renumbered prefix is covered after a
+  restart; still update the list if the ISP changes the prefix or WAN address.
+- **Slow servers:** an album on another server must be read within 45 s, all requests
+  together (`IMMICH_EXTERNAL_ALBUM_MS`, 2000–120000), or it shows as unavailable for 30 s;
+  a trip's albums are read side by side, so own-Immich albums never wait on it. Images are
+  read whole (within 2 MB / 10 MB) before they are sent on, so a slow browser holds no
+  connection to the other server; at most 8 at once, so at most ~80 MB in memory.
 - **Errors:** members see one message for every failure on the way (DNS, refused address,
   closed port, bad certificate, redirect, timeout, non-Immich answer), so Splitty can not be
   used to probe which addresses answer on 443. The reason is logged (`[photos] https://host:
