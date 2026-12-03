@@ -515,6 +515,16 @@ body {
 .auth-divider::before { left: 0; }
 .auth-divider::after  { right: 0; }
 
+.auth-tagline {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  margin: -4px 0 18px;
+}
+.auth-tagline a {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .auth-footer {
   font-size: var(--fs-md);
   color: var(--text-2);

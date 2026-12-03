@@ -6,6 +6,7 @@ import client from '../api/client'
 import CatAvatar from '../components/CatAvatar/CatAvatar'
 
 import Field from '../components/Field/Field.jsx'
+import { ABOUT_URL } from '../utils/about.js'
 
 export default function LoginPage() {
   const [form, setForm] = useState({ email: '', password: '' })
@@ -115,6 +116,7 @@ export default function LoginPage() {
       <div className="auth-card">
         <CatAvatar state={avatarState} className="app-login-logo-app" />
         <h1>Split<span>ty</span></h1>
+        <p className="auth-tagline">Split expenses and plan trips with friends.</p>
         <h2>Sign in to your account</h2>
         <form onSubmit={handleSubmit}>
           <Field label="Email">
@@ -169,7 +171,7 @@ export default function LoginPage() {
         <p className="auth-footer">
           No account? <Link to="/register">Register</Link>
         </p>
-        <p className="auth-footer auth-privacy"><Link to="/privacy">Privacy</Link></p>
+        <p className="auth-footer auth-privacy"><a href={ABOUT_URL}>What is Splitty?</a> · <Link to="/privacy">Privacy</Link></p>
       </div>
     </div>
   )

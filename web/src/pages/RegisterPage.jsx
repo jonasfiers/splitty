@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useAuth } from '../context/AuthContext'
 import Field from '../components/Field/Field.jsx'
+import { ABOUT_URL } from '../utils/about.js'
 
 export default function RegisterPage() {
   const [form, setForm] = useState({ name: '', email: '', password: '' })
@@ -39,6 +40,7 @@ export default function RegisterPage() {
       <div className="auth-card">
         <img src="/cat-avatar.svg" alt="cat-icon" className="app-login-logo-app" />
         <h1>Split<span>ty</span></h1>
+        <p className="auth-tagline">Split expenses and plan trips with friends. <a href={ABOUT_URL}>What is Splitty?</a></p>
         {verificationPending ? (
           <>
             <h2>Check your inbox</h2>

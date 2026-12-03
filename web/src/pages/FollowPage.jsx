@@ -9,9 +9,10 @@ import { buildTimeline, formatDay } from '../utils/trip.js'
 import { setTripKinds } from '../utils/tripKinds.js'
 import { tripIcon } from '../utils/icons.js'
 import TripStory, { summaryLine, ViewSwitch } from '../components/TripStory/TripStory.jsx'
+import { ABOUT_URL } from '../utils/about.js'
 
-// Splitty itself: on follow.<domain> that is splitty.<domain>.
-const appHome = () => (window.location.hostname.startsWith('follow.') ? `https://${window.location.hostname.replace(/^follow\./, 'splitty.')}/` : '/login')
+// "Shared with Splitty" goes to the public page about Splitty (ABOUT_URL), not to
+// the app's sign-in: a follower has no account and wants to know what this is.
 
 const TripMap = lazy(() => import('../components/TripMap/TripMap.jsx'))
 
@@ -78,7 +79,7 @@ export default function FollowPage() {
   }
   if (!view) return <div className="privacy-page"><Loading /></div>
 
-  if (view.lookBack && !listed) return <TripStory view={view} onAllDays={showDays} home={appHome()} />
+  if (view.lookBack && !listed) return <TripStory view={view} onAllDays={showDays} home={ABOUT_URL} />
 
   const { trip, items, places, photos, today, sharer } = view
   const placeName = id => places.find(p => p.id === id)?.name
@@ -137,7 +138,7 @@ export default function FollowPage() {
         ))}
 
         <p className="follow-foot">
-          Shared with <a href={appHome()}>Splitty</a>. {view.lookBack
+          Shared with <a href={ABOUT_URL}>Splitty</a>. {view.lookBack
             ? `Where ${sharer} stayed is shown by town only.`
             : `Only past days and today are shown; where ${sharer} stays is shown by town only.`}
         </p>
