@@ -124,7 +124,12 @@ const cleanName = (name, origin) => {
 
 // What a shared link points at: { immichAlbumId, name }; only album links.
 async function describeLink(auth) {
-    const link = await immich('/shared-links/me', auth);
+    // A 404 here never comes from a real Immich (an unknown key is 401, kept as
+    // "refused"): it is a website at that address, so it gets the one message.
+    const link = await immich('/shared-links/me', auth).catch(err => {
+        if (auth.origin && err instanceof PhotoError && err.status === 404) throw new PhotoError(UNREACHABLE, 502);
+        throw err;
+    });
     if (auth.origin && (!link || typeof link !== 'object' || typeof link.type !== 'string')) throw new PhotoError(UNREACHABLE, 502);
     if (link.type !== 'ALBUM' || !link.album?.id) throw new PhotoError('That link shares single photos, not an album. Share the album itself.');
     if (auth.origin && !UUID.test(String(link.album.id))) throw new PhotoError(UNREACHABLE, 502);

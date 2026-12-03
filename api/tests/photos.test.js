@@ -48,6 +48,7 @@ before(async () => {
             HTMLKEY: (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>router login</html>'); },
             REDIRKEY: (req, res) => { res.writeHead(302, { location: `${own.url}/api/shared-links/me?key=OWNKEY` }); res.end(); },
             BOOMKEY: (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
+            NOTFOUNDKEY: (req, res) => { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"message":"Not Found"}'); },
             // A real-looking album whose months each take 5 s: slower than
             // the album deadline these tests give the API (2 s).
             SLOWKEY: (req, res) => {
@@ -318,7 +319,7 @@ test('anything but a real Immich answer gets one and the same message (no probin
     await restartApi({ IMMICH_EXTERNAL: 'on', IMMICH_EXTERNAL_DENY: '2a02:1812:1422:9800::/64' });
     assert.equal((await ann.api.get(`/trips/${tripId}/photos`)).body.otherServers, true, 'a valid list leaves it on');
     const answers = [];
-    for (const key of ['HTMLKEY', 'REDIRKEY', 'BOOMKEY']) {
+    for (const key of ['HTMLKEY', 'REDIRKEY', 'BOOMKEY', 'NOTFOUNDKEY']) {
         const res = await ann.api.post(`/trips/${tripId}/albums`, { url: `${EXT}/share/${key}` });
         answers.push(`${res.status} ${res.body.error}`);
     }
@@ -327,7 +328,7 @@ test('anything but a real Immich answer gets one and the same message (no probin
     // The details are in the log, the keys are not.
     assert.match(apiLog(), /photos\.example\.org: content-type text\/html/);
     assert.match(apiLog(), /photos\.example\.org: redirect 302/);
-    assert.ok(!/HTMLKEY|REDIRKEY|BOOMKEY/.test(apiLog()));
+    assert.ok(!/HTMLKEY|REDIRKEY|BOOMKEY|NOTFOUNDKEY/.test(apiLog()));
 });
 
 test('adding from other servers is rate-limited per user', async () => {
