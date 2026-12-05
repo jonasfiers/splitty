@@ -3109,6 +3109,14 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
   color: var(--text); font-size: 13px; font-weight: 700;
 }
 .trip-town-label small { font-size: 11px; font-weight: 400; color: var(--text-3); }
+/* Which side of its circle a label sits on (TripMap placeLabels); right by default. */
+.trip-town-label[data-side="left"]         { left: auto; right: 30px; }
+.trip-town-label[data-side="top"]          { top: auto; bottom: 30px; left: 50%; transform: translateX(-50%); }
+.trip-town-label[data-side="bottom"]       { top: 30px; left: 50%; transform: translateX(-50%); }
+.trip-town-label[data-side="top-right"]    { top: auto; bottom: 22px; left: 22px; transform: none; }
+.trip-town-label[data-side="bottom-right"] { top: 22px; left: 22px; transform: none; }
+.trip-town-label[data-side="top-left"]     { top: auto; bottom: 22px; left: auto; right: 22px; transform: none; }
+.trip-town-label[data-side="bottom-left"]  { top: 22px; left: auto; right: 22px; transform: none; }
 .trip-dot.active, .trip-town.active .trip-town-n { transform: scale(1.25); }
 .trip-dot.faded, .trip-town.faded { opacity: .35; }
 .trip-map-legend {

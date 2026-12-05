@@ -268,6 +268,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     // Clean view: one label per town you slept in (stays with the same title,
     // e.g. two hotels in Taipei, are one town), numbered in the order you got
     // there, with the nights spent there in all.
+    const townMarkers = []
     if (clean) {
       const towns = new Map()
       const stays = items
@@ -298,8 +299,44 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
         }).addTo(map)
         popupFor(town.name, town.stays, spots.length === 1 ? spots[0] : null, marker)
         pins.current.set(`town:${key}`, { marker, itemIds: town.stays.map(st => st.id), z: 500 })
+        townMarkers.push(marker)
       }
     }
+
+    // Town labels kept apart: each label, in visiting order, goes on the first
+    // side of its circle (right, left, above, below, then the corners) where it
+    // overlaps no circle and no label placed before it; failing that, where it
+    // overlaps least. In screen pixels, so redone after a zoom or resize.
+    const placeLabels = () => {
+      const rect = (x1, y1, w, h) => ({ x1, y1, x2: x1 + w, y2: y1 + h })
+      const overlap = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1))
+      const taken = townMarkers.map(m => { const p = map.latLngToContainerPoint(m.getLatLng()); return rect(p.x - 14, p.y - 14, 28, 28) })
+      for (const m of townMarkers) {
+        const label = m.getElement()?.querySelector('.trip-town-label')
+        if (!label) continue
+        const w = label.offsetWidth, h = label.offsetHeight
+        const { x, y } = map.latLngToContainerPoint(m.getLatLng())
+        const sides = {
+          right: rect(x + 18, y - h / 2, w, h),
+          left: rect(x - 18 - w, y - h / 2, w, h),
+          top: rect(x - w / 2, y - 18 - h, w, h),
+          bottom: rect(x - w / 2, y + 18, w, h),
+          'top-right': rect(x + 10, y - 10 - h, w, h),
+          'bottom-right': rect(x + 10, y + 10, w, h),
+          'top-left': rect(x - 10 - w, y - 10 - h, w, h),
+          'bottom-left': rect(x - 10 - w, y + 10, w, h),
+        }
+        let best = null
+        for (const [side, box] of Object.entries(sides)) {
+          const o = taken.reduce((t, r) => t + overlap(box, r), 0)
+          if (!best || o < best.o) best = { side, box, o }
+          if (o === 0) break
+        }
+        label.dataset.side = best.side
+        taken.push(best.box)
+      }
+    }
+    if (townMarkers.length) map.on('zoomend resize', placeLabels)
 
     // Each journey is a gentle arc with arrows along it (mapParts.js).
     const legs = items
@@ -349,6 +386,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     frameRef.current = frame
     frame()
     placeArrows()
+    placeLabels()
 
     // Framed again whenever the box changes size, until the user moves the map.
     const unframe = keepFramed(map, el.current, frame)
@@ -442,7 +480,8 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
           )}
         </div>
       )}
-      {legend.length > 0 && (
+      {/* Out of the way while the filter panel is open (they share the bottom on a phone). */}
+      {legend.length > 0 && !filterOpen && (
         <ul className="trip-map-legend">
           {legend.map(f => <li key={f.key}><span className={`trip-map-swatch mode-${f.key}`} />{f.label}</li>)}
         </ul>
