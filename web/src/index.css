@@ -59,6 +59,8 @@
   --kind-transport-bg:  #EDE9FE;
   --kind-transport-fg:  #6D28D9;
   --kind-activity:      #0284C7;
+  /* Journey lines by transport mode (all maps). */
+  --mode-flight: #7C3AED; --mode-train: #1D4ED8; --mode-bus: #D97706; --mode-car: #15803D; --mode-ferry: #0891B2; --mode-other: #6B7280;
   --kind-activity-bg:   #E0F2FE;
   --kind-activity-fg:   #0369A1;
 
@@ -143,6 +145,7 @@
   --kind-transport-bg:  #271F3E;
   --kind-transport-fg:  #C4B5FD;
   --kind-activity:      #38BDF8;
+  --mode-flight: #A78BFA; --mode-train: #60A5FA; --mode-bus: #FBBF24; --mode-car: #4ADE80; --mode-ferry: #22D3EE; --mode-other: #9CA3AF;
   --kind-activity-bg:   #132C38;
   --kind-activity-fg:   #7DD3FC;
 
@@ -3074,22 +3077,21 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .trip-map-chip-n { font-weight: 400; color: var(--text-3); }
 .trip-map-chip-reset { color: var(--accent-text); text-decoration: none; border-style: dashed; }
 
-/* Clean view (TripMap.jsx): town labels for stays, dots for other places,
-   solid lines per transport mode, a legend, and controls that fade while idle. */
+/* Journeys in their mode's colour on every map (TripMap, RouteMap, StoryMap), with a legend on the trip map.
+   Clean view (TripMap.jsx): town labels for stays, dots for other places, controls that fade while idle. */
 .trip-map-chip-clean { text-decoration: none; }
-.trip-map-wrap.clean { --mode-flight: #7C3AED; --mode-train: #1D4ED8; --mode-bus: #D97706; --mode-car: #15803D; --mode-ferry: #0891B2; --mode-other: #6B7280; }
-.trip-line.clean.mode-flight { stroke: var(--mode-flight); }
-.trip-line.clean.mode-train  { stroke: var(--mode-train); }
-.trip-line.clean.mode-bus    { stroke: var(--mode-bus); }
-.trip-line.clean.mode-car    { stroke: var(--mode-car); }
-.trip-line.clean.mode-ferry  { stroke: var(--mode-ferry); }
-.trip-line.clean.mode-other  { stroke: var(--mode-other); }
-.trip-leg.clean.mode-flight path { fill: var(--mode-flight); }
-.trip-leg.clean.mode-train path  { fill: var(--mode-train); }
-.trip-leg.clean.mode-bus path    { fill: var(--mode-bus); }
-.trip-leg.clean.mode-car path    { fill: var(--mode-car); }
-.trip-leg.clean.mode-ferry path  { fill: var(--mode-ferry); }
-.trip-leg.clean.mode-other path  { fill: var(--mode-other); }
+.trip-line.mode-flight, .story-line.mode-flight { stroke: var(--mode-flight); }
+.trip-line.mode-train, .story-line.mode-train { stroke: var(--mode-train); }
+.trip-line.mode-bus, .story-line.mode-bus { stroke: var(--mode-bus); }
+.trip-line.mode-car, .story-line.mode-car { stroke: var(--mode-car); }
+.trip-line.mode-ferry, .story-line.mode-ferry { stroke: var(--mode-ferry); }
+.trip-line.mode-other, .story-line.mode-other { stroke: var(--mode-other); }
+.trip-leg.mode-flight path { fill: var(--mode-flight); }
+.trip-leg.mode-train path { fill: var(--mode-train); }
+.trip-leg.mode-bus path { fill: var(--mode-bus); }
+.trip-leg.mode-car path { fill: var(--mode-car); }
+.trip-leg.mode-ferry path { fill: var(--mode-ferry); }
+.trip-leg.mode-other path { fill: var(--mode-other); }
 .trip-dot {
   width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%;
   background: var(--surface); border: 2.5px solid var(--text-2); transition: opacity .15s, transform .15s;

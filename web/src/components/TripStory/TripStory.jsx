@@ -103,7 +103,7 @@ function sceneOf({ steps, segs }, at, animate, overview = false) {
   const upto = s.kind === 'title' ? 0 : s.kind === 'end' ? segs.length - 1 : s.segIndex ?? segs.length - 1
   const shown = segs.slice(0, upto + 1)
   const current = s.kind === 'end' || s.kind === 'title' ? null : s.seg
-  const legOf = seg => ({ id: seg.item.id, from: seg.from, to: seg.to, icon: itemIcon(seg.item) })
+  const legOf = seg => ({ id: seg.item.id, from: seg.from, to: seg.to, icon: itemIcon(seg.item), mode: seg.item.mode || 'other' })
   const under = s.kind === 'leg' ? s.seg : null
   const pins = new Map()
   for (const g of shown) {

@@ -13,7 +13,8 @@ import { iconSvg } from '../../utils/icons.js'
 // `scene`: { pins: [{ place, icon, kind, current }], drawn: [leg], leg (being
 // travelled, or null), animate (draw it now rather than show it done),
 // focus: [{ lat, lon }] (what to frame), photo: { lat, lon, src } (where the
-// photo on show was taken, drawn as its thumbnail) }. A leg: { id, from, to, icon }.
+// photo on show was taken, drawn as its thumbnail) }. A leg: { id, from, to, icon, mode }
+// (the mode colours its line, index.css --mode-*).
 // `insetRef.current`: { top, bottom, left, right }, px kept free for what lies over the
 // map; measured by the slideshow before this map frames (a layout effect).
 
@@ -86,7 +87,7 @@ export default function StoryMap({ scene, insetRef, speedRef, creditRef }) {
     moving.clearLayers()
 
     lines.clearLayers()
-    for (const leg of scene.drawn) L.polyline(arcBetween(map, leg.from, leg.to), { className: 'story-line', weight: 3, interactive: false }).addTo(lines)
+    for (const leg of scene.drawn) L.polyline(arcBetween(map, leg.from, leg.to), { className: `story-line mode-${leg.mode || 'other'}`, weight: 3, interactive: false }).addTo(lines)
     pins.clearLayers()
     for (const pin of scene.pins) L.marker([pin.place.lat, pin.place.lon], { icon: pinIcon(pin), interactive: false, zIndexOffset: pin.current ? 500 : 0 }).addTo(pins)
     if (scene.photo) {
@@ -103,13 +104,13 @@ export default function StoryMap({ scene, insetRef, speedRef, creditRef }) {
     if (!leg) {
       frame(map, scene.focus, insetRef.current, still ? false : scene.glide ? 'glide' : scene.animate, speed)
     } else if (still || !scene.animate) {
-      L.polyline(arcBetween(map, leg.from, leg.to), { className: 'story-line', weight: 3, interactive: false }).addTo(moving)
+      L.polyline(arcBetween(map, leg.from, leg.to), { className: `story-line mode-${leg.mode || 'other'}`, weight: 3, interactive: false }).addTo(moving)
       frame(map, scene.focus, insetRef.current, false)
     } else {
       // Out to both ends, then the journey drawn from its start.
       frame(map, scene.focus, insetRef.current, true, speed)
       const curve = arcBetween(map, leg.from, leg.to)
-      const line = L.polyline([curve[0]], { className: 'story-line', weight: 3, interactive: false }).addTo(moving)
+      const line = L.polyline([curve[0]], { className: `story-line mode-${leg.mode || 'other'}`, weight: 3, interactive: false }).addTo(moving)
       const head = L.marker(curve[0], { icon: headIcon(leg.icon), interactive: false, zIndexOffset: 1000 }).addTo(moving)
       timers.push(setTimeout(() => {
         const t0 = performance.now()

@@ -135,7 +135,17 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     return c
   }, [allItems])
   const filters = FILTERS.filter(f => counts.has(f.key))
-  const items = useMemo(() => (hidden.size ? allItems.filter(i => !hidden.has(filterKey(i))) : allItems), [allItems, hidden])
+  // The clean view always shows the stays (its town labels) and never the
+  // activities, so those two chips are not offered there.
+  const off = useMemo(() => {
+    if (!clean) return hidden
+    const set = new Set(hidden)
+    set.delete('stay')
+    set.add('activity')
+    return set
+  }, [hidden, clean])
+  const offered = clean ? filters.filter(f => f.key !== 'stay' && f.key !== 'activity') : filters
+  const items = useMemo(() => (off.size ? allItems.filter(i => !off.has(filterKey(i))) : allItems), [allItems, off])
   const toggleFilter = key => setHidden(h => {
     const next = new Set(h)
     if (!next.delete(key)) next.add(key)
@@ -143,7 +153,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
   })
 
   useEffect(() => {
-    const used = hidden.size ? new Set(items.flatMap(i => [i.placeId, i.fromPlaceId, i.toPlaceId])) : null
+    const used = off.size ? new Set(items.flatMap(i => [i.placeId, i.fromPlaceId, i.toPlaceId])) : null
     const located = places.filter(p => p.lat != null && p.lon != null && (!used || used.has(p.id)))
     if (!el.current) return
 
@@ -297,10 +307,10 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       .sort((a, b) => (a.start || '').localeCompare(b.start || ''))
     legs.forEach((item, n) => {
       const from = byId.get(item.fromPlaceId), to = byId.get(item.toPlaceId)
-      // The clean view draws the same dashed arcs and arrows, in the mode's colour.
+      // In the colour of its mode (index.css --mode-*), line and arrows.
       const curve = arcBetween(map, from, to)
-      const mode = clean ? `clean mode-${item.mode || 'other'}` : ''
-      const line = L.polyline(curve, { className: `trip-line${mode ? ` ${mode}` : ''}`, weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
+      const mode = `mode-${item.mode || 'other'}`
+      const line = L.polyline(curve, { className: `trip-line ${mode}`, weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
 
       const arrows = L.layerGroup().addTo(map)
       const title = `${legs.length > 1 ? `${n + 1}. ` : ''}${item.title}: ${from.name} → ${to.name}`
@@ -344,7 +354,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     const unframe = keepFramed(map, el.current, frame)
 
     return () => { unframe(); removeBasemap(); mapRef.current = null; map.remove() }
-  }, [places, items, hidden, clean, onOpenItem, expanded, today, forFollowers, collapse])
+  }, [places, items, off, clean, onOpenItem, expanded, today, forFollowers, collapse])
 
   // Photos: their own layer, redrawn when the zoom changes (bundling is in
   // screen pixels), without touching the plan's pins and lines.
@@ -407,9 +417,8 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
 
   // An empty map is still a map: the places come with the first items.
   const empty = !places.some(p => p.lat != null && p.lon != null)
-  const legend = clean
-    ? FILTERS.filter(f => items.some(i => i.kind === 'transport' && i.fromPlaceId && i.toPlaceId && i.fromPlaceId !== i.toPlaceId && (i.mode || 'other') === f.key))
-    : []
+  // Which colour is which mode: only for the modes with a line on the map.
+  const legend = FILTERS.filter(f => items.some(i => i.kind === 'transport' && i.fromPlaceId && i.toPlaceId && i.fromPlaceId !== i.toPlaceId && (i.mode || 'other') === f.key))
   return (
     <div
       className={`trip-map-wrap${clean ? ' clean' : ''}${clean && idle ? ' idle' : ''}`}
@@ -420,7 +429,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       {empty && <p className="trip-map-hint">Places you add show up here</p>}
       {filterOpen && (
         <div className="trip-map-filter" role="group" aria-label="Show on the map">
-          {filters.map(f => (
+          {offered.map(f => (
             <button key={f.key} type="button" className="trip-map-chip" aria-pressed={!hidden.has(f.key)} onClick={() => toggleFilter(f.key)}>
               <Icon name={f.icon} /> {f.label} <span className="trip-map-chip-n">{counts.get(f.key)}</span>
             </button>
@@ -442,7 +451,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
         <div className="trip-map-controls">
         {filters.length > 0 && (
           <button type="button" className="trip-map-frame" onClick={() => setFilterOpen(v => !v)} aria-expanded={filterOpen}>
-            <Icon name="sliders-horizontal" /> {hidden.size ? `Showing ${filters.length - filters.filter(f => hidden.has(f.key)).length} of ${filters.length}` : 'Filter'}
+            <Icon name="sliders-horizontal" /> {offered.some(f => off.has(f.key)) ? `Showing ${offered.filter(f => !off.has(f.key)).length} of ${offered.length}` : 'Filter'}
           </button>
         )}
         {framing && (

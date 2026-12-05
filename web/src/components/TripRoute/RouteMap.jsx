@@ -66,14 +66,15 @@ function RouteMap({ itineraries, highlight = null, skip = null, onHover = () => 
       it.legs.forEach((leg, n) => {
         if (stopKey(leg.from) === stopKey(leg.to)) return
         const curve = arcBetween(map, leg.from, leg.to)
-        const line = L.polyline(curve, { className: 'trip-line', weight: 2.5, opacity: .6, dashArray: '6 7', interactive: false }).addTo(map)
+        const mode = `mode-${leg.mode || 'other'}`
+        const line = L.polyline(curve, { className: `trip-line ${mode}`, weight: 2.5, opacity: .6, dashArray: '6 7', interactive: false }).addTo(map)
         // A thin dashed line is hard to hit with a finger: an invisible wide
         // one on top takes the pointer.
         const hit = L.polyline(curve, { color: '#000', weight: 18, opacity: 0 }).addTo(map)
         hit.on('mouseover', () => hover.current(i))
         hit.on('mouseout', () => hover.current(null))
         hit.on('click', () => select.current(i))
-        lines.push({ i, n, curve, line, hit, arrows: L.layerGroup().addTo(map) })
+        lines.push({ i, n, curve, line, hit, mode, arrows: L.layerGroup().addTo(map) })
       })
     })
 
@@ -135,7 +136,7 @@ function RouteMap({ itineraries, highlight = null, skip = null, onHover = () => 
       number.style.display = order.has(key) && (on == null || hit) ? '' : 'none'
       marker.setZIndexOffset(hit ? 1000 : 0)
     }
-    for (const { i, n, curve, line, hit, arrows } of d.lines) {
+    for (const { i, n, curve, line, hit, mode, arrows } of d.lines) {
       const isOn = on === i
       const gone = off(i, n)
       line.setStyle({ opacity: gone ? 0 : on == null ? .6 : isOn ? .95 : .18, weight: isOn ? 4 : 2.5 })
@@ -144,7 +145,7 @@ function RouteMap({ itineraries, highlight = null, skip = null, onHover = () => 
       arrows.clearLayers()
       if (!isOn || gone) continue
       for (const { latLng, angle } of arrowsAlong(d.map, curve)) {
-        arrows.addLayer(L.marker(latLng, { icon: arrowIcon(angle), interactive: false, keyboard: false, zIndexOffset: -100 }))
+        arrows.addLayer(L.marker(latLng, { icon: arrowIcon(angle, mode), interactive: false, keyboard: false, zIndexOffset: -100 }))
       }
     }
   }
