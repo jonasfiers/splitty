@@ -3074,6 +3074,56 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .trip-map-chip-n { font-weight: 400; color: var(--text-3); }
 .trip-map-chip-reset { color: var(--accent-text); text-decoration: none; border-style: dashed; }
 
+/* Clean view (TripMap.jsx): town labels for stays, dots for other places,
+   solid lines per transport mode, a legend, and controls that fade while idle. */
+.trip-map-chip-clean { text-decoration: none; }
+.trip-map-wrap.clean { --mode-flight: #7C3AED; --mode-train: #1D4ED8; --mode-bus: #D97706; --mode-car: #15803D; --mode-ferry: #0891B2; --mode-other: #6B7280; }
+.trip-line.clean.mode-flight { stroke: var(--mode-flight); }
+.trip-line.clean.mode-train  { stroke: var(--mode-train); }
+.trip-line.clean.mode-bus    { stroke: var(--mode-bus); }
+.trip-line.clean.mode-car    { stroke: var(--mode-car); }
+.trip-line.clean.mode-ferry  { stroke: var(--mode-ferry); }
+.trip-line.clean.mode-other  { stroke: var(--mode-other); }
+.trip-dot {
+  width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%;
+  background: var(--surface); border: 2.5px solid var(--text-2); transition: opacity .15s, transform .15s;
+}
+.trip-town { position: relative; width: 24px; height: 24px; transition: opacity .15s; }
+.trip-town-n {
+  width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--kind-stay); color: #fff; font-size: 12px; font-weight: 700;
+  box-shadow: 0 0 0 2px var(--surface), var(--shadow-sm); transition: transform .15s;
+}
+.trip-town-label {
+  position: absolute; left: 30px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: baseline; gap: 6px; white-space: nowrap;
+  padding: 3px 9px; border-radius: var(--r-pill); background: var(--surface); box-shadow: var(--shadow-sm);
+  color: var(--text); font-size: 13px; font-weight: 700;
+}
+.trip-town-label small { font-size: 11px; font-weight: 400; color: var(--text-3); }
+.trip-dot.active, .trip-town.active .trip-town-n { transform: scale(1.25); }
+.trip-dot.faded, .trip-town.faded { opacity: .35; }
+.trip-map-legend {
+  position: absolute; right: 10px; bottom: 26px; z-index: 500; list-style: none; margin: 0;
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: var(--shadow-sm);
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text);
+}
+.trip-map-legend li { display: flex; align-items: center; gap: 8px; }
+.trip-map-swatch { width: 22px; height: 4px; border-radius: 2px; background: var(--mode-other); }
+.trip-map-swatch.mode-flight { background: var(--mode-flight); }
+.trip-map-swatch.mode-train  { background: var(--mode-train); }
+.trip-map-swatch.mode-bus    { background: var(--mode-bus); }
+.trip-map-swatch.mode-car    { background: var(--mode-car); }
+.trip-map-swatch.mode-ferry  { background: var(--mode-ferry); }
+.trip-map-wrap.clean .leaflet-control-zoom,
+.trip-map-wrap.clean .trip-map-controls,
+.trip-map-wrap.clean .trip-map-filter { transition: opacity .4s; }
+.trip-map-wrap.clean.idle .leaflet-control-zoom,
+.trip-map-wrap.clean.idle .trip-map-controls,
+.trip-map-wrap.clean.idle .trip-map-filter { opacity: 0; pointer-events: none; }
+.trip-map-wrap.clean .leaflet-control-attribution { font-size: 9px; opacity: .55; }
+
 
 /* Trips page: offline documents as a plain link by the title */
 .offline-link {

@@ -35,7 +35,11 @@ function addProtocol() {
 
 const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark'
 
-function style(dark) {
+// The clean view (TripMap's photo-book map): land, water, parks, railways,
+// country borders and town names; no roads, buildings, POIs or shields.
+const CLEAN = /^(background|earth|landcover|landuse_park|water|water_river|boundaries_country|roads_rail|water_label_ocean|water_label_lakes|earth_label_islands|places_country|places_locality)$/
+
+function style(dark, clean = false) {
   const origin = window.location.origin
   return {
     version: 8,
@@ -44,7 +48,7 @@ function style(dark) {
     sources: {
       protomaps: { type: 'vector', url: `pmtiles://${origin}${PLANET}`, attribution: ATTRIBUTION },
     },
-    layers: layers('protomaps', namedFlavor(dark ? 'dark' : 'light'), { lang: 'en' }),
+    layers: layers('protomaps', namedFlavor(dark ? 'dark' : 'light'), { lang: 'en' }).filter(l => !clean || CLEAN.test(l.id)),
   }
 }
 
@@ -72,7 +76,8 @@ function addRaster(map) {
 }
 
 // Adds the base map to a Leaflet map. Returns a cleanup function.
-export function addBasemap(map) {
+// `clean`: the stripped-down style above (the raster fallback has no such thing).
+export function addBasemap(map, { clean = false } = {}) {
   if (!webglWorks()) {
     addRaster(map)
     return () => {}
@@ -89,7 +94,7 @@ export function addBasemap(map) {
   // tile layers do), so the map gets the same limit. The planet goes to 15
   // and MapLibre stretches it; beyond 19 there is nothing more to see.
   map.setMaxZoom(19)
-  const layer = maplibreGL({ style: style(dark), attribution: ATTRIBUTION, interactive: false })
+  const layer = maplibreGL({ style: style(dark, clean), attribution: ATTRIBUTION, interactive: false })
   layer.once('add', () => {
     const gl = layer.getMaplibreMap()
 
@@ -117,7 +122,7 @@ export function addBasemap(map) {
     watch = new MutationObserver(() => {
       if (fellBack || isDark() === dark) return
       dark = isDark()
-      gl.setStyle(style(dark))
+      gl.setStyle(style(dark, clean))
     })
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
   })

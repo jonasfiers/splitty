@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { dayOf, timeOf, formatDay } from '../../utils/trip.js'
+import { dayOf, timeOf, formatDay, daysBetween } from '../../utils/trip.js'
 import { ExpandedContext, CollapseContext } from '../Expandable/Expandable.jsx'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -115,6 +115,20 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
   // and the places they use; numbering and framing follow what is shown.
   const [hidden, setHidden] = useState(() => new Set())
   const [filterOpen, setFilterOpen] = useState(false)
+  // The clean view, for a photo book or a screenshot: stays as numbered town
+  // labels with their nights, every other place a small dot, journeys as
+  // solid lines in their mode's colour, a stripped base map, and the buttons
+  // fading out while the pointer is still.
+  const [clean, setClean] = useState(false)
+  const [idle, setIdle] = useState(false)
+  const idleTimer = useRef(null)
+  const wake = () => {
+    setIdle(false)
+    clearTimeout(idleTimer.current)
+    if (clean) idleTimer.current = setTimeout(() => setIdle(true), 2500)
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { wake(); return () => clearTimeout(idleTimer.current) }, [clean])
   const counts = useMemo(() => {
     const c = new Map()
     for (const i of allItems) c.set(filterKey(i), (c.get(filterKey(i)) || 0) + 1)
@@ -140,7 +154,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       map.on('click', () => map.scrollWheelZoom.enable())
       map.on('mouseout', () => map.scrollWheelZoom.disable())
     }
-    const removeBasemap = addBasemap(map)
+    const removeBasemap = addBasemap(map, { clean })
     mapRef.current = map
     setMapGen(n => n + 1)
 
@@ -148,36 +162,20 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     const itemsAt = placeId => items.filter(i => [i.placeId, i.fromPlaceId, i.toPlaceId].includes(placeId))
     const order = visitOrder(items)
     const numbered = located.length > 1
+    // Clean view: a stay's own place (the hotel) is drawn as its town instead.
+    const stayPlaces = clean ? new Set(items.filter(i => i.kind === 'stay').map(i => i.placeId)) : null
     pins.current.clear()
     lines.current.clear()
 
-    for (const place of located) {
-      const here = itemsAt(place.id)
-      // A hotel pin reads as a hotel. Otherwise the pin shows the items' icon,
-      // or how many items there are when their icons differ.
-      const stay = here.find(i => i.kind === 'stay')
-      const icons = new Set(here.map(i => itemIcon(i)))
-      // Its colour (index.css --kind-*): a stay's if there is one (like the
-      // icon), else the items' kind when they share one, else neutral.
-      const kinds = new Set(here.map(i => i.kind))
-      const pinKind = stay ? 'stay' : kinds.size === 1 ? [...kinds][0] : kinds.size ? 'mixed' : ''
-      const marker = L.marker([place.lat, place.lon], {
-        icon: L.divIcon({
-          className: '',
-          html: `<div class="trip-pin${pinKind ? ` kind-${pinKind}` : ''}">${stay ? iconSvg(itemIcon(stay)) : icons.size === 1 ? iconSvg([...icons][0]) : here.length > 1 ? here.length : iconSvg('map-pin')}${numbered && order.has(place.id) ? `<span class="trip-pin-n">${order.get(place.id)}</span>` : ''}</div>`,
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        }),
-        title: place.name,
-      }).addTo(map)
-
-      // Built as DOM nodes, not an HTML string: names are user input.
+    // A place's pop-up: its name, "Navigate here" (not for followers) and its
+    // items; built as DOM nodes, not an HTML string: names are user input.
+    const popupFor = (title, here, place, marker) => {
       const popup = document.createElement('div')
       popup.className = 'trip-popup'
       const name = document.createElement('strong')
-      name.textContent = place.name
+      name.textContent = title
       popup.append(name)
-      if (!forFollowers) {
+      if (!forFollowers && place) {
         const maps = mapsLink(place)
         const nav = document.createElement('a')
         nav.className = 'trip-popup-nav'
@@ -194,9 +192,9 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
         link.className = 'trip-popup-item'
         link.innerHTML = iconSvg(itemIcon(item), { size: 14 })
         const text = document.createElement('span')
-        const title = document.createElement('span')
-        title.textContent = item.title
-        text.append(title)
+        const itemTitle = document.createElement('span')
+        itemTitle.textContent = item.title
+        text.append(itemTitle)
         const when = whenOf(item, { forFollowers, today })
         if (when) {
           const w = document.createElement('small')
@@ -214,9 +212,10 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       near.className = 'trip-popup-photos'
       near.hidden = true
       popup.append(near)
+      const spot = place || { lat: marker.getLatLng().lat, lon: marker.getLatLng().lng }
       marker.on('popupopen', () => {
         const list = openPhotos.current
-          ? photosRef.current.filter(p => p.lat != null && p.lon != null && metresBetween(place, p) <= PHOTOS_NEAR_M)
+          ? photosRef.current.filter(p => p.lat != null && p.lon != null && metresBetween(spot, p) <= PHOTOS_NEAR_M)
           : []
         near.hidden = list.length === 0
         near.innerHTML = iconSvg('images', { size: 14 })
@@ -226,7 +225,70 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       marker.bindPopup(popup)
       marker.on('mouseover', () => hover.current(here.map(i => i.id)))
       marker.on('mouseout', () => hover.current(null))
-      pins.current.set(place.id, { marker, itemIds: here.map(i => i.id) })
+    }
+
+    for (const place of located) {
+      if (clean && stayPlaces.has(place.id)) continue
+      const here = itemsAt(place.id)
+      // A hotel pin reads as a hotel. Otherwise the pin shows the items' icon,
+      // or how many items there are when their icons differ.
+      const stay = here.find(i => i.kind === 'stay')
+      const icons = new Set(here.map(i => itemIcon(i)))
+      // Its colour (index.css --kind-*): a stay's if there is one (like the
+      // icon), else the items' kind when they share one, else neutral.
+      const kinds = new Set(here.map(i => i.kind))
+      const pinKind = stay ? 'stay' : kinds.size === 1 ? [...kinds][0] : kinds.size ? 'mixed' : ''
+      const marker = L.marker([place.lat, place.lon], {
+        icon: clean
+          ? L.divIcon({ className: '', html: `<div class="trip-dot"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] })
+          : L.divIcon({
+            className: '',
+            html: `<div class="trip-pin${pinKind ? ` kind-${pinKind}` : ''}">${stay ? iconSvg(itemIcon(stay)) : icons.size === 1 ? iconSvg([...icons][0]) : here.length > 1 ? here.length : iconSvg('map-pin')}${numbered && order.has(place.id) ? `<span class="trip-pin-n">${order.get(place.id)}</span>` : ''}</div>`,
+            iconSize: [34, 34],
+            iconAnchor: [17, 17],
+          }),
+        title: place.name,
+        // Clean view: stations stay under the town labels near them.
+        zIndexOffset: clean ? -300 : 0,
+      }).addTo(map)
+      popupFor(place.name, here, place, marker)
+      pins.current.set(place.id, { marker, itemIds: here.map(i => i.id), z: clean ? -300 : 0 })
+    }
+
+    // Clean view: one label per town you slept in (stays with the same title,
+    // e.g. two hotels in Taipei, are one town), numbered in the order you got
+    // there, with the nights spent there in all.
+    if (clean) {
+      const towns = new Map()
+      const stays = items
+        .filter(i => i.kind === 'stay' && byId.get(i.placeId) && dayOf(i.start))
+        .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+      for (const stay of stays) {
+        const name = (stay.title || byId.get(stay.placeId).name).trim()
+        const key = name.toLowerCase()
+        if (!towns.has(key)) towns.set(key, { name, stays: [] })
+        towns.get(key).stays.push(stay)
+      }
+      let n = 0
+      for (const [key, town] of towns) {
+        n++
+        const spots = town.stays.map(st => byId.get(st.placeId))
+        const lat = spots.reduce((t, p) => t + p.lat, 0) / spots.length
+        const lon = spots.reduce((t, p) => t + p.lon, 0) / spots.length
+        const nights = town.stays.reduce((t, st) => t + (dayOf(st.end) ? Math.max(0, daysBetween(dayOf(st.start), dayOf(st.end))) : 0), 0)
+        const marker = L.marker([lat, lon], {
+          icon: L.divIcon({
+            className: '',
+            html: `<div class="trip-town"><span class="trip-town-n">${n}</span><span class="trip-town-label"><span>${escapeAttr(town.name)}</span>${nights ? `<small>${nights} night${nights !== 1 ? 's' : ''}</small>` : ''}</span></div>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12],
+          }),
+          title: town.name,
+          zIndexOffset: 500,
+        }).addTo(map)
+        popupFor(town.name, town.stays, spots.length === 1 ? spots[0] : null, marker)
+        pins.current.set(`town:${key}`, { marker, itemIds: town.stays.map(st => st.id), z: 500 })
+      }
     }
 
     // Each journey is a gentle arc with arrows along it (mapParts.js).
@@ -235,8 +297,10 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       .sort((a, b) => (a.start || '').localeCompare(b.start || ''))
     legs.forEach((item, n) => {
       const from = byId.get(item.fromPlaceId), to = byId.get(item.toPlaceId)
-      const curve = arcBetween(map, from, to)
-      const line = L.polyline(curve, { className: 'trip-line', weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
+      const curve = arcBetween(map, from, to, clean ? 0.06 : 0.18)
+      const line = clean
+        ? L.polyline(curve, { className: `trip-line clean mode-${item.mode || 'other'}`, weight: 3.5, opacity: .9, lineCap: 'round' }).addTo(map)
+        : L.polyline(curve, { className: 'trip-line', weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
 
       const arrows = L.layerGroup().addTo(map)
       const title = `${legs.length > 1 ? `${n + 1}. ` : ''}${item.title}: ${from.name} → ${to.name}`
@@ -248,6 +312,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     const placeArrows = () => {
       for (const { item, curve, arrows, title } of lines.current.values()) {
         arrows.clearLayers()
+        if (clean) continue // direction is in the numbering; arrows would clutter
         for (const { latLng, angle } of arrowsAlong(map, curve)) {
           const arrow = L.marker(latLng, { icon: arrowIcon(angle), title, zIndexOffset: -100 })
           arrow.on('click', () => onOpenItem(item))
@@ -280,7 +345,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     const unframe = keepFramed(map, el.current, frame)
 
     return () => { unframe(); removeBasemap(); mapRef.current = null; map.remove() }
-  }, [places, items, hidden, onOpenItem, expanded, today, forFollowers, collapse])
+  }, [places, items, hidden, clean, onOpenItem, expanded, today, forFollowers, collapse])
 
   // Photos: their own layer, redrawn when the zoom changes (bundling is in
   // screen pixels), without touching the plan's pins and lines.
@@ -326,16 +391,16 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
   const applyHighlight = useRef(() => {})
   applyHighlight.current = current => {
     const on = current?.length ? new Set(current) : null
-    for (const { marker, itemIds } of pins.current.values()) {
-      const pin = marker.getElement()?.querySelector('.trip-pin')
+    for (const { marker, itemIds, z } of pins.current.values()) {
+      const pin = marker.getElement()?.querySelector('.trip-pin, .trip-dot, .trip-town')
       const hit = on && itemIds.some(id => on.has(id))
       pin?.classList.toggle('active', !!hit)
       pin?.classList.toggle('faded', !!on && !hit)
-      marker.setZIndexOffset(hit ? 1000 : 0)
+      marker.setZIndexOffset(hit ? 1000 : z)
     }
     for (const [itemId, { line, arrows }] of lines.current) {
       const hit = on?.has(itemId)
-      line.setStyle({ opacity: on && !hit ? .25 : .9, weight: hit ? 4 : 2.5 })
+      line.setStyle({ opacity: on && !hit ? .25 : .9, weight: (hit ? 1.5 : 0) + (clean ? 3.5 : 2.5) })
       arrows.eachLayer(arrow => arrow.getElement()?.querySelector('.trip-leg')?.classList.toggle('faded', !!on && !hit))
     }
   }
@@ -343,8 +408,15 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
 
   // An empty map is still a map: the places come with the first items.
   const empty = !places.some(p => p.lat != null && p.lon != null)
+  const legend = clean
+    ? FILTERS.filter(f => items.some(i => i.kind === 'transport' && i.fromPlaceId && i.toPlaceId && i.fromPlaceId !== i.toPlaceId && (i.mode || 'other') === f.key))
+    : []
   return (
-    <div className="trip-map-wrap">
+    <div
+      className={`trip-map-wrap${clean ? ' clean' : ''}${clean && idle ? ' idle' : ''}`}
+      onPointerMove={clean ? wake : undefined}
+      onPointerDown={clean ? wake : undefined}
+    >
       <div ref={el} className="trip-map" />
       {empty && <p className="trip-map-hint">Places you add show up here</p>}
       {filterOpen && (
@@ -354,14 +426,22 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
               <Icon name={f.icon} /> {f.label} <span className="trip-map-chip-n">{counts.get(f.key)}</span>
             </button>
           ))}
+          <button type="button" className="trip-map-chip trip-map-chip-clean" aria-pressed={clean} onClick={() => setClean(v => !v)}>
+            <Icon name="sparkles" /> Clean view
+          </button>
           {hidden.size > 0 && (
             <button type="button" className="trip-map-chip trip-map-chip-reset" onClick={() => setHidden(new Set())}>Show all</button>
           )}
         </div>
       )}
-      {(framing || located.length > 0 || filters.length > 1) && (
+      {legend.length > 0 && (
+        <ul className="trip-map-legend">
+          {legend.map(f => <li key={f.key}><span className={`trip-map-swatch mode-${f.key}`} />{f.label}</li>)}
+        </ul>
+      )}
+      {(framing || located.length > 0 || filters.length > 0) && (
         <div className="trip-map-controls">
-        {filters.length > 1 && (
+        {filters.length > 0 && (
           <button type="button" className="trip-map-frame" onClick={() => setFilterOpen(v => !v)} aria-expanded={filterOpen}>
             <Icon name="sliders-horizontal" /> {hidden.size ? `Showing ${filters.length - filters.filter(f => hidden.has(f.key)).length} of ${filters.length}` : 'Filter'}
           </button>
