@@ -3059,6 +3059,20 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
   box-shadow: var(--shadow-sm); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer;
 }
 .trip-map-frame:hover { color: var(--accent-text); border-color: var(--accent); }
+/* Map filter (TripMap.jsx): chips above the controls, one per kind/mode the trip has. */
+.trip-map-filter {
+  position: absolute; left: 10px; bottom: 56px; z-index: 500; display: flex; flex-wrap: wrap; gap: 6px;
+  max-width: calc(100% - 20px); padding: 8px; border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border); box-shadow: var(--shadow-md);
+}
+.trip-map-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--r-pill);
+  background: var(--surface); color: var(--text-3); border: 1px solid var(--border);
+  font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer; text-decoration: line-through;
+}
+.trip-map-chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent); text-decoration: none; }
+.trip-map-chip-n { font-weight: 400; color: var(--text-3); }
+.trip-map-chip-reset { color: var(--accent-text); text-decoration: none; border-style: dashed; }
 
 
 /* Trips page: offline documents as a plain link by the title */

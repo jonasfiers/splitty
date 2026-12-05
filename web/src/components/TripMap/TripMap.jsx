@@ -1,9 +1,9 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { dayOf, timeOf, formatDay } from '../../utils/trip.js'
 import { ExpandedContext, CollapseContext } from '../Expandable/Expandable.jsx'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { itemIcon, linkTarget, mapsLink } from '../../utils/trip.js'
+import { itemIcon, linkTarget, mapsLink, KINDS, TRANSPORT_MODES } from '../../utils/trip.js'
 import { iconSvg } from '../../utils/icons.js'
 import Icon from '../Icon/Icon.jsx'
 import '../TripPhotos/TripPhotos.css'
@@ -68,6 +68,17 @@ function whenOf(item, { forFollowers, today }) {
   return [formatDay(start), timeOf(item.start)].filter(Boolean).join(' · ')
 }
 
+// What the map can be narrowed to: each transport mode on its own (so a
+// photo-book map can show the trains without the flights home), stays and
+// activities. A filter key per item; the chips list only keys the trip has.
+const filterKey = item => (item.kind === 'transport' ? (item.mode || 'other') : item.kind)
+const PLURAL = { flight: 'Flights', train: 'Trains', car: 'Car rides', bus: 'Buses', ferry: 'Ferries', other: 'Other journeys' }
+const FILTERS = [
+  ...TRANSPORT_MODES.map(m => ({ key: m.value, label: PLURAL[m.value] || m.label, icon: m.icon })),
+  { key: 'stay', label: 'Stays', icon: KINDS.stay.icon },
+  { key: 'activity', label: 'Activities', icon: KINDS.activity.icon },
+]
+
 // Photos taken within this many metres of a pin count as taken there.
 const PHOTOS_NEAR_M = 150
 const metresBetween = (a, b) => {
@@ -78,7 +89,7 @@ const metresBetween = (a, b) => {
 
 // `forFollowers` (the public follow page): no "Navigate here", and a stay
 // still going on shows when it began, not its (hidden) end.
-function TripMap({ places, items, onOpenItem, highlight = null, onHover = () => {}, today = null, photos = [], onOpenPhotos = null, forFollowers = false }) {
+function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHover = () => {}, today = null, photos = [], onOpenPhotos = null, forFollowers = false }) {
   const el = useRef(null)
   const pins = useRef(new Map())   // placeId -> { marker, itemIds }
   const lines = useRef(new Map())  // itemId -> { line, arrows (layer group) }
@@ -100,9 +111,26 @@ function TripMap({ places, items, onOpenItem, highlight = null, onHover = () => 
   const mapRef = useRef(null)
   const [mapGen, setMapGen] = useState(0) // bumped when the map is rebuilt, for the photo layer
   const [showPhotos, setShowPhotos] = useState(true)
+  // Filter keys switched off. With any off, the map draws only the items left
+  // and the places they use; numbering and framing follow what is shown.
+  const [hidden, setHidden] = useState(() => new Set())
+  const [filterOpen, setFilterOpen] = useState(false)
+  const counts = useMemo(() => {
+    const c = new Map()
+    for (const i of allItems) c.set(filterKey(i), (c.get(filterKey(i)) || 0) + 1)
+    return c
+  }, [allItems])
+  const filters = FILTERS.filter(f => counts.has(f.key))
+  const items = useMemo(() => (hidden.size ? allItems.filter(i => !hidden.has(filterKey(i))) : allItems), [allItems, hidden])
+  const toggleFilter = key => setHidden(h => {
+    const next = new Set(h)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
 
   useEffect(() => {
-    const located = places.filter(p => p.lat != null && p.lon != null)
+    const used = hidden.size ? new Set(items.flatMap(i => [i.placeId, i.fromPlaceId, i.toPlaceId])) : null
+    const located = places.filter(p => p.lat != null && p.lon != null && (!used || used.has(p.id)))
     if (!el.current) return
 
     // In the page the wheel scrolls the page until the map is clicked; full
@@ -252,7 +280,7 @@ function TripMap({ places, items, onOpenItem, highlight = null, onHover = () => 
     const unframe = keepFramed(map, el.current, frame)
 
     return () => { unframe(); removeBasemap(); mapRef.current = null; map.remove() }
-  }, [places, items, onOpenItem, expanded, today, forFollowers, collapse])
+  }, [places, items, hidden, onOpenItem, expanded, today, forFollowers, collapse])
 
   // Photos: their own layer, redrawn when the zoom changes (bundling is in
   // screen pixels), without touching the plan's pins and lines.
@@ -319,8 +347,25 @@ function TripMap({ places, items, onOpenItem, highlight = null, onHover = () => 
     <div className="trip-map-wrap">
       <div ref={el} className="trip-map" />
       {empty && <p className="trip-map-hint">Places you add show up here</p>}
-      {(framing || located.length > 0) && (
+      {filterOpen && (
+        <div className="trip-map-filter" role="group" aria-label="Show on the map">
+          {filters.map(f => (
+            <button key={f.key} type="button" className="trip-map-chip" aria-pressed={!hidden.has(f.key)} onClick={() => toggleFilter(f.key)}>
+              <Icon name={f.icon} /> {f.label} <span className="trip-map-chip-n">{counts.get(f.key)}</span>
+            </button>
+          ))}
+          {hidden.size > 0 && (
+            <button type="button" className="trip-map-chip trip-map-chip-reset" onClick={() => setHidden(new Set())}>Show all</button>
+          )}
+        </div>
+      )}
+      {(framing || located.length > 0 || filters.length > 1) && (
         <div className="trip-map-controls">
+        {filters.length > 1 && (
+          <button type="button" className="trip-map-frame" onClick={() => setFilterOpen(v => !v)} aria-expanded={filterOpen}>
+            <Icon name="sliders-horizontal" /> {hidden.size ? `Showing ${filters.length - filters.filter(f => hidden.has(f.key)).length} of ${filters.length}` : 'Filter'}
+          </button>
+        )}
         {framing && (
           <button
             type="button"

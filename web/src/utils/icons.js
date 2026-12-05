@@ -15,7 +15,7 @@ import {
   Percent, Shield, HeartPulse, Pill, Stethoscope, GraduationCap, Briefcase, Calendar, WashingMachine,
   Users, User, Heart, Rainbow, Star, Flag, Globe, Tag, Folder, Box,
   ArrowLeftRight, Handshake, Check, Image as ImageIcon, Paperclip, Search, Lock, CircleQuestionMark, Pencil, X, LogIn, LogOut,
-  Play, Pause, List, RotateCcw, Maximize2, ChevronLeft, ChevronRight, Images,
+  Play, Pause, List, RotateCcw, Maximize2, ChevronLeft, ChevronRight, Images, SlidersHorizontal,
 } from 'lucide'
 
 // The icons people pick for categories (IconPicker), by
@@ -202,6 +202,7 @@ const UI = {
   'chevron-left': ChevronLeft,
   'chevron-right': ChevronRight,
   images: Images,
+  'sliders-horizontal': SlidersHorizontal,
 }
 
 const NODES = new Map(Object.entries(UI))
