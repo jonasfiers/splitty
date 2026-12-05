@@ -297,24 +297,23 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
       .sort((a, b) => (a.start || '').localeCompare(b.start || ''))
     legs.forEach((item, n) => {
       const from = byId.get(item.fromPlaceId), to = byId.get(item.toPlaceId)
-      const curve = arcBetween(map, from, to, clean ? 0.06 : 0.18)
-      const line = clean
-        ? L.polyline(curve, { className: `trip-line clean mode-${item.mode || 'other'}`, weight: 3.5, opacity: .9, lineCap: 'round' }).addTo(map)
-        : L.polyline(curve, { className: 'trip-line', weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
+      // The clean view draws the same dashed arcs and arrows, in the mode's colour.
+      const curve = arcBetween(map, from, to)
+      const mode = clean ? `clean mode-${item.mode || 'other'}` : ''
+      const line = L.polyline(curve, { className: `trip-line${mode ? ` ${mode}` : ''}`, weight: 2.5, opacity: .8, dashArray: '6 7' }).addTo(map)
 
       const arrows = L.layerGroup().addTo(map)
       const title = `${legs.length > 1 ? `${n + 1}. ` : ''}${item.title}: ${from.name} → ${to.name}`
-      lines.current.set(item.id, { item, curve, line, arrows, title })
+      lines.current.set(item.id, { item, curve, line, arrows, title, mode })
     })
 
     // Arrows are placed in screen pixels, so they are redone after every zoom
     // or pan (and resize); the highlight is reapplied to the new ones.
     const placeArrows = () => {
-      for (const { item, curve, arrows, title } of lines.current.values()) {
+      for (const { item, curve, arrows, title, mode } of lines.current.values()) {
         arrows.clearLayers()
-        if (clean) continue // direction is in the numbering; arrows would clutter
         for (const { latLng, angle } of arrowsAlong(map, curve)) {
-          const arrow = L.marker(latLng, { icon: arrowIcon(angle), title, zIndexOffset: -100 })
+          const arrow = L.marker(latLng, { icon: arrowIcon(angle, mode), title, zIndexOffset: -100 })
           arrow.on('click', () => onOpenItem(item))
           arrow.on('mouseover', () => hover.current([item.id]))
           arrow.on('mouseout', () => hover.current(null))
@@ -400,7 +399,7 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     }
     for (const [itemId, { line, arrows }] of lines.current) {
       const hit = on?.has(itemId)
-      line.setStyle({ opacity: on && !hit ? .25 : .9, weight: (hit ? 1.5 : 0) + (clean ? 3.5 : 2.5) })
+      line.setStyle({ opacity: on && !hit ? .25 : .9, weight: hit ? 4 : 2.5 })
       arrows.eachLayer(arrow => arrow.getElement()?.querySelector('.trip-leg')?.classList.toggle('faded', !!on && !hit))
     }
   }

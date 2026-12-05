@@ -35,9 +35,10 @@ function addProtocol() {
 
 const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark'
 
-// The clean view (TripMap's photo-book map): land, water, parks, railways,
-// country borders and town names; no roads, buildings, POIs or shields.
-const CLEAN = /^(background|earth|landcover|landuse_park|water|water_river|boundaries_country|roads_rail|water_label_ocean|water_label_lakes|earth_label_islands|places_country|places_locality)$/
+// The clean view (TripMap's photo-book map): land, water, parks, railways and
+// country borders; no labels at all (the trip's own town labels are the only
+// names), no roads, buildings, POIs or shields.
+const CLEAN = /^(background|earth|landcover|landuse_park|water|water_river|boundaries_country|roads_rail)$/
 
 function style(dark, clean = false) {
   const origin = window.location.origin

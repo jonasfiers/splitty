@@ -3084,6 +3084,12 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .trip-line.clean.mode-car    { stroke: var(--mode-car); }
 .trip-line.clean.mode-ferry  { stroke: var(--mode-ferry); }
 .trip-line.clean.mode-other  { stroke: var(--mode-other); }
+.trip-leg.clean.mode-flight path { fill: var(--mode-flight); }
+.trip-leg.clean.mode-train path  { fill: var(--mode-train); }
+.trip-leg.clean.mode-bus path    { fill: var(--mode-bus); }
+.trip-leg.clean.mode-car path    { fill: var(--mode-car); }
+.trip-leg.clean.mode-ferry path  { fill: var(--mode-ferry); }
+.trip-leg.clean.mode-other path  { fill: var(--mode-other); }
 .trip-dot {
   width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%;
   background: var(--surface); border: 2.5px solid var(--text-2); transition: opacity .15s, transform .15s;
@@ -3110,12 +3116,16 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
   font-size: var(--fs-sm); font-weight: 600; color: var(--text);
 }
 .trip-map-legend li { display: flex; align-items: center; gap: 8px; }
-.trip-map-swatch { width: 22px; height: 4px; border-radius: 2px; background: var(--mode-other); }
-.trip-map-swatch.mode-flight { background: var(--mode-flight); }
-.trip-map-swatch.mode-train  { background: var(--mode-train); }
-.trip-map-swatch.mode-bus    { background: var(--mode-bus); }
-.trip-map-swatch.mode-car    { background: var(--mode-car); }
-.trip-map-swatch.mode-ferry  { background: var(--mode-ferry); }
+.trip-map-swatch {
+  width: 26px; height: 3px; --swatch: var(--mode-other);
+  /* Dashed like the lines (6 on, 7 off). */
+  background: repeating-linear-gradient(90deg, var(--swatch) 0 6px, transparent 6px 13px);
+}
+.trip-map-swatch.mode-flight { --swatch: var(--mode-flight); }
+.trip-map-swatch.mode-train  { --swatch: var(--mode-train); }
+.trip-map-swatch.mode-bus    { --swatch: var(--mode-bus); }
+.trip-map-swatch.mode-car    { --swatch: var(--mode-car); }
+.trip-map-swatch.mode-ferry  { --swatch: var(--mode-ferry); }
 .trip-map-wrap.clean .leaflet-control-zoom,
 .trip-map-wrap.clean .trip-map-controls,
 .trip-map-wrap.clean .trip-map-filter { transition: opacity .4s; }

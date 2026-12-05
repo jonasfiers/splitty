@@ -7,15 +7,14 @@ import L from 'leaflet'
 export { addBasemap } from './basemap.js'
 
 // A gentle arc from `from` to `to` ({lat, lon}), bending to the right of its
-// direction, so a trip out and back draws two separate lines (`bend` is how
-// far, as a share of the distance; the clean view bends less). It is computed
+// direction, so a trip out and back draws two separate lines. It is computed
 // in Leaflet's zoom-0 pixel space; Web Mercator keeps angles, so an arrow's
 // rotation along it is right at every zoom level.
-export function arcBetween(map, from, to, bend = 0.18) {
+export function arcBetween(map, from, to) {
   const a = map.project([from.lat, from.lon], 0), b = map.project([to.lat, to.lon], 0)
   const d = b.subtract(a)
   // Screen y points down, so (-dy, dx) is the right-hand side of travel.
-  const control = a.add(b).divideBy(2).add(L.point(-d.y, d.x).multiplyBy(bend))
+  const control = a.add(b).divideBy(2).add(L.point(-d.y, d.x).multiplyBy(0.18))
   const at = t => a.multiplyBy((1 - t) ** 2).add(control.multiplyBy(2 * (1 - t) * t)).add(b.multiplyBy(t ** 2))
   return Array.from({ length: 33 }, (_, i) => map.unproject(at(i / 32), 0))
 }
@@ -32,9 +31,9 @@ const ARROW_END_GAP = 28
 // every side covers any ordinary pan. A few arcs: cheap to draw that large.
 export const OVERSCAN = 1
 export const mapOptions = () => ({ renderer: L.svg({ padding: OVERSCAN }) })
-export const arrowIcon = angle => L.divIcon({
+export const arrowIcon = (angle, extra = '') => L.divIcon({
   className: '',
-  html: `<div class="trip-leg"><svg viewBox="0 0 24 24" style="transform: rotate(${angle}deg)"><path d="M5 5 L20 12 L5 19 L9 12 Z" /></svg></div>`,
+  html: `<div class="trip-leg${extra ? ` ${extra}` : ''}"><svg viewBox="0 0 24 24" style="transform: rotate(${angle}deg)"><path d="M5 5 L20 12 L5 19 L9 12 Z" /></svg></div>`,
   iconSize: [24, 24],
   iconAnchor: [12, 12],
 })
