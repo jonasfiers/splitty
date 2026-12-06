@@ -287,8 +287,9 @@ function TripDetailPage() {
       {shownDays.map(d => (
         <div key={d.day} className={`trip-day${d.day === now ? ' today' : ''}`}>
           <DayHead trip={trip} day={d} />
-          {/* Today is live, the same as Home's Today card. */}
-          <TripDayBody tripId={id} day={d} places={places} time={d.day === now ? nowTime : null} past={d.day < now} />
+          {/* Today is live, the same as Home's Today card. Days gone by are faded
+              only while the trip is on; a finished trip reads as a whole (as on Follow). */}
+          <TripDayBody tripId={id} day={d} places={places} time={d.day === now ? nowTime : null} past={onTrip && d.day < now} />
           <DayPhotos photos={dayPhotos[d.day]} onOpen={openPhotos} />
         </div>
       ))}
