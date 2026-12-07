@@ -43,7 +43,7 @@ The itinerary is the items ordered by `start`; the map is the trip's places that
 
 Times are local wall-clock strings, as printed on the ticket, with no timezone. That is a deliberate limit: it is always right to read, and only wrong to *sort* on a day that crosses timezones.
 
-Uploaded tickets live on disk, outside the API's directory (`UPLOAD_DIR`); the graph holds an `Attachment` node with the name, type and size. Place search uses Komoot's public Photon as you type (OpenStreetMap data, results near the trip first), with OpenStreetMap's Nominatim as the fallback for explicit searches, both proxied and rate-limited by the API; and map tiles come from OpenStreetMap.
+Uploaded tickets live on disk, outside the API's directory (`UPLOAD_DIR`); the graph holds an `Attachment` node with the name, type and size. Place search uses Komoot's public Photon as you type (OpenStreetMap data, results near the trip first), with OpenStreetMap's Nominatim as the fallback for explicit searches, both proxied and rate-limited by the API. The map is a self-hosted [Protomaps](https://protomaps.com/) vector basemap: one PMTiles file of the whole planet (OpenStreetMap data), refreshed monthly and read with HTTP range requests, drawn by MapLibre, with a cached raster tile proxy as the fallback.
 
 "Find a route" searches public-transport connections through [Transitous](https://transitous.org/), a community-run MOTIS instance built on the open timetables operators publish, so coverage differs by region and kind of transport. Transitous answers in UTC; the API turns a search time into UTC with the timezone at the place's coordinates (`@photostructure/tz-lookup`, offline) and gives every leg back on the wall clock of its own stops, so the legs of a chosen connection become ordinary transport items, added in one transaction. Searches are cached, sent one at a time and rate-limited per user, with a User-Agent naming `APP_URL` and `CONTACT_EMAIL`, as Transitous's usage policy asks.
 
@@ -52,9 +52,16 @@ Uploaded tickets live on disk, outside the API's directory (`UPLOAD_DIR`); the g
 - Groups with multi-currency support and daily exchange-rate snapshots
 - Expenses with hierarchical categories, arbitrary per-person shares, and settlements
 - Balance transfers between groups
-- Trips planned per group: transport, stays and activities on a day-by-day timeline and a map, with booking details and attached tickets, each able to create the expense that pays for it
+- Receipts on expenses (photos or PDFs), and an activity feed of who added, changed or deleted what
+- Insights: spending per category and over time
+- Trips planned per group: transport, stays and activities on a day-by-day list, a timeline and a map, with booking details and attached tickets, each able to create the expense that pays for it
+- Trip map with a filter per kind of journey, and a clean view for photo books
+- Ticket codes: read a QR code or barcode from a screenshot, PDF or the camera, and show it full screen at the gate, offline too
+- Trips kept on the device, so tickets and documents open without a connection
 - Public-transport route search for trips (Transitous), adding a chosen connection's trains and buses as items
+- Trip photos from Immich: your own server, and optionally albums shared from other Immich servers (off by default, behind an SSRF guard)
 - Follow links: a public view of a trip up to today, and once it has ended a slideshow that travels the route on a map with the trip's photos (all, Immich favourites, or none per link)
+- Share files from other apps straight into Splitty (Web Share Target)
 - Passkey (WebAuthn) and password login
 - Push notifications for group activity
 - Installable PWA with an offline-friendly service worker
@@ -63,7 +70,7 @@ Uploaded tickets live on disk, outside the API's directory (`UPLOAD_DIR`); the g
 ## Stack
 
 - **API** — Node.js, Express, Neo4j (`neo4j-driver` + APOC), JWT, WebAuthn, `web-push`, Nodemailer
-- **Web** — React, Vite, React Router, Recharts
+- **Web** — React, Vite, React Router, Recharts, Leaflet + MapLibre (Protomaps/PMTiles), zxing-wasm and bwip-js for ticket codes, pdf.js
 - **Infra** — Nginx, with the API and Neo4j as native systemd services
 
 ## Running it
@@ -109,6 +116,15 @@ Two constraints there are worth knowing before reorganising any of it, because n
 
 [`docs/deploying.md`](docs/deploying.md) is the full story — topology, the health gate and its rollback drill, `npm ci` vs `npm install` in a workspaces repo, and the gotchas. The script itself is written for my homelab, with hosts and paths hardcoded; it's in the repo as a description of the shape of the deploy, not as something you can run unmodified.
 
+## Tests
+
+Nothing is deployed without passing these, and `deploy.sh` runs them itself:
+
+- **API tests** (`scripts/test-api.sh`) start the API from the working tree and call it over HTTP against a throwaway Neo4j that each test file wipes: balances, splits, currencies, settlements, and who may see what.
+- **Web:** ESLint, unit tests (`npm test`), and a headless smoke test that opens every page against mock data (`npm run smoke`).
+- **Route check:** every top-level page must be on the reverse proxy's allow-list, or the live site would answer 404.
+- **After a deploy:** a health gate and a live check of the API's main routes; failure rolls back automatically.
+
 ## Backups
 
 Neo4j Community Edition doesn't support online (zero-downtime) backups — that's an Enterprise-only feature. `scripts/backup-neo4j.sh` briefly stops `neo4j.service`, tars up the live data directory, and starts it back up. It asks systemd which binary the service actually runs rather than hardcoding a versioned path, so a Neo4j upgrade can't silently leave it backing up a stale directory. Written for the native deployment; it assumes the checkout lives at `/opt/splitty` and writes to `/opt/backups/neo4j`.
@@ -121,7 +137,7 @@ Run nightly via cron:
 0 3 * * * /opt/splitty/scripts/backup-neo4j.sh
 ```
 
-Backups older than 14 days are pruned automatically. This only protects against data loss, not host loss — the tarballs land on the same machine, so copying them elsewhere is left as an exercise for whoever's reading this.
+Backups older than 7 days are pruned on the API host; a copy on a separate disk is kept for 14 days. Those two numbers are deliberate: the privacy page promises that a deleted account is in no backup after 14 days. A deleted account also goes on a small deletion list kept outside the backups, which is re-applied after any restore, so an older backup can't bring it back.
 
 ## License
 
