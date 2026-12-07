@@ -6,8 +6,20 @@ Built mostly as an excuse to get properly hands-on with graph data modeling.
 
 **Live:** [splitty.jonasfiers.eu](https://splitty.jonasfiers.eu)
 
-![Group overview — Cabin weekend](docs/screenshot-group.png)
-![Expense detail with per-person split](docs/screenshot-expense.png)
+<p>
+<img src="docs/screenshots/cabin.webp" width="240" alt="A group, Cabin weekend: you're owed €53.93 from Mila and Theo, with the list of expenses"> <img src="docs/screenshots/expense.webp" width="240" alt="A €96 expense paid by Sam: Theo owes €40, Mila €32, Sam's own share €24">
+</p>
+<p><em>A group and one of its expenses.</em></p>
+<p>
+<img src="docs/screenshots/trip.webp" width="240" alt="A trip, Italy by train: the day-by-day plan with that day's photos"> <img src="docs/screenshots/map.webp" width="240" alt="The same trip on a map of Italy, towns joined by the route"> <img src="docs/screenshots/item.webp" width="240" alt="A Milan–Venice train booking, paid for with the shared train-tickets expense">
+</p>
+<p><em>A trip: the plan, the map, and a booking with the expense that paid for it.</em></p>
+<p>
+<img src="docs/screenshots/follow-cover.webp" width="240" alt="The follow link of a finished trip: 15 days, 5 towns, 870 km, 16 photos"> <img src="docs/screenshots/follow-story.webp" width="240" alt="The journey slideshow: the map of Milan with a photo pinned where it was taken"> <img src="docs/screenshots/follow-days.webp" width="240" alt="The follow link's day-by-day view: the route on the map and the first day's plan">
+</p>
+<p><em>What a follower sees: the cover, the journey with the photos, and the day-by-day view.</em></p>
+
+All names, numbers and trips are demo data; the photos are public domain.
 
 ## How it's modeled
 
