@@ -356,8 +356,8 @@ in pieces with range requests (5–20 ms each from the HDD). Set up per containe
 and the two locations.
 
 **Refreshing the map:** automatic, monthly. `update-basemap.timer` on pve runs
-`/root/update-basemap.sh` on the first Sunday of each month at 03:00 (about 2.5 hours at
-the 15 MB/s cap; needs ~140 GB free on the HDD next to the build in use). On failure the map
+`/root/update-basemap.sh` on the first Sunday of each month at 03:00 (about 1 hour at
+the 50 MB/s cap since the faster line of 2026-12-08; needs ~140 GB free on the HDD next to the build in use). On failure the map
 in use stays, and `update-basemap-failed.service` mails root the end of the log. Installed
 with `scripts/install-basemap-timer.sh` (run it on pve next to `update-basemap.sh`; rerun it
 after changing either). By hand: `systemctl start update-basemap` (newest build) or
@@ -485,7 +485,7 @@ shown as stills, never streamed. Read the module's header before changing any of
   (`journalctl -u splitty-api | grep 'reads from'`) and when one misbehaves; never the key.
 - **Home addresses that are "global":** the home IPv6 prefix and the router's public IPv4
   pass the classifier, so `IMMICH_EXTERNAL_DENY` is **required** (comma-separated addresses
-  or CIDRs, IPv4 written as IPv4, e.g. `2a02:1812:1422:9800::/64,<WAN IPv4>`). Unset, empty
+  or CIDRs, IPv4 written as IPv4, e.g. `2a02:a03f:ea71:7c00::/56,<WAN IPv4>`). Unset, empty
   or with one malformed entry, other servers stay **off** whatever `IMMICH_EXTERNAL` says
   (logged at start). On top of it the API refuses the /64 of each of the host's own global
   IPv6 addresses (and any global IPv4 it has), read at start and logged

@@ -7,7 +7,7 @@
 #
 # Without a date it takes the newest build. Steps:
 #   1. download https://build.protomaps.com/<date>.pmtiles to
-#      /mnt/hdd/protomaps/<date>.pmtiles.part (resumable, 15 MB/s cap, retries);
+#      /mnt/hdd/protomaps/<date>.pmtiles.part (resumable, 50 MB/s cap, retries);
 #   2. check it against the md5 in Protomaps' build list;
 #   3. point the planet.pmtiles link at it (one rename: the map never sees a
 #      half-written file; browsers notice the new ETag and reload the index);
@@ -36,7 +36,7 @@ if [ ! -f "$FINAL" ]; then
   HAVE=$(stat -c %s "$PART" 2>/dev/null || echo 0)
   [ "$FREE" -gt $((SIZE - HAVE + 10000000000)) ] || { echo "not enough space on the HDD"; exit 1; }
   for attempt in $(seq 1 50); do
-    curl -sS -f -L -C - --limit-rate 15M --retry 5 --retry-delay 30 -A "$UA" \
+    curl -sS -f -L -C - --limit-rate 50M --retry 5 --retry-delay 30 -A "$UA" \
       -o "$PART" "https://build.protomaps.com/$BUILD.pmtiles" && break
     echo "attempt $attempt failed, $(stat -c %s "$PART" 2>/dev/null) bytes so far; retrying in 60 s"
     sleep 60
