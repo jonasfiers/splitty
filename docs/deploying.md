@@ -37,9 +37,13 @@ Node installed at all and only ever receives a tarball of the finished
 `api/package.json` depends on **`bcrypt`**, a native addon: its binary only
 loads under the Node ABI it was built or prebuilt for.
 
-- devbox runs **Node 26** (official tarball in `/opt/node26`, since 2026-12-09)
+- devbox runs **Node 26** (official tarball in `/opt/node`, since 2026-12-09)
 - CT104 (and QA) run **Node 26** (since 2026-12-09), at `/opt/node` (version-neutral path; the previous Node is kept
   next to it for rollback, e.g. `/opt/node24`)
+- **Upgrading Node** (official tarball everywhere, nothing auto-updates; the daily update report says when):
+  `scripts/node-upgrade.sh qa` → `scripts/test-api.sh` → vzdump CT104 → `scripts/node-upgrade.sh prod`;
+  `scripts/node-upgrade.sh devbox` → the web gates. It checks the sha256 and bcrypt under the new Node before
+  swapping, health-checks after, and puts the old Node back by itself on failure (rollback tested 2026-12-09).
 
 Installing `node_modules` on devbox and copying the tree to CT104 would ship a
 `bcrypt.node` for the wrong ABI, and `splitty-api.service` would fail to
