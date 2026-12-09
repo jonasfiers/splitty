@@ -37,7 +37,7 @@ Node installed at all and only ever receives a tarball of the finished
 `api/package.json` depends on **`bcrypt`**, a native addon: its binary only
 loads under the Node ABI it was built or prebuilt for.
 
-- devbox runs **Node 22**
+- devbox runs **Node 26** (official tarball in `/opt/node26`, since 2026-12-09)
 - CT104 (and QA) run **Node 24**, at `/opt/node24`
 
 Installing `node_modules` on devbox and copying the tree to CT104 would ship a
@@ -241,7 +241,7 @@ npm ci --workspace web
 
 `npm ci` because the lockfile exists and is in sync, so builds are
 reproducible. `--workspace web` because a bare `npm ci` would also install the
-API's dependencies on devbox — including compiling bcrypt against Node 22,
+API's dependencies on devbox — including compiling bcrypt against devbox's Node,
 which is wasted work for a tree that must never be shipped to CT104. If the
 root lockfile is ever missing, the script falls back to `npm install
 --workspace web` and says so.

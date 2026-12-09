@@ -7,7 +7,7 @@
 # WHY THE API'S DEPENDENCIES ARE INSTALLED HERE AND NOT ON DEVBOX
 # ---------------------------------------------------------------
 # api/package.json depends on bcrypt, a native addon whose binary is tied to a
-# specific Node ABI. devbox runs Node 22, CT104 runs Node 24 (/opt/node24).
+# specific Node ABI. devbox runs Node 26, CT104 runs Node 24 (/opt/node24).
 # A node_modules tree installed on devbox and copied here would ship a
 # bcrypt.node for the wrong ABI and the service would fail to start.
 # So dependency installation happens here, with /opt/node24/bin/npm, always.
