@@ -8,9 +8,9 @@
 # back.
 set -euo pipefail
 STAMP="$1" DO_WEB="$2" DO_API="$3"
-APP=/opt/splitty-api-node24
+APP=/opt/splitty-api
 WEB=/var/www/splitty
-NODE_BIN=/opt/node24/bin
+NODE_BIN=/opt/node/bin
 log() { printf '    [ct116] %s\n' "$*"; }
 
 if [ "$DO_WEB" = true ]; then

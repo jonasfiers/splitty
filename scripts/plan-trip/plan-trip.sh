@@ -19,7 +19,7 @@ PLAN="${1:-}"
 [ -f "$PLAN" ] || { echo "usage: $0 plan.json [--prod]" >&2; exit 2; }
 CT=116; WHERE=QA
 [ "${2:-}" = "--prod" ] && { CT=104; WHERE=production; }
-APP=/opt/splitty-api-node24
+APP=/opt/splitty-api
 
 node "$HERE/create-trip.js" --check "$PLAN"
 
@@ -29,4 +29,4 @@ scp -q "$HERE/create-trip.js" "$PVE_SSH:/tmp/$TAG.js"
 scp -q "$PLAN" "$PVE_SSH:/tmp/$TAG.json"
 pve "pct push $CT /tmp/$TAG.js $APP/.$TAG.js && pct push $CT /tmp/$TAG.json /tmp/$TAG.json; rm -f /tmp/$TAG.js /tmp/$TAG.json"
 echo "==> creating on $WHERE (CT$CT)"
-pve "pct exec $CT -- bash -c 'cd $APP && /opt/node24/bin/node .$TAG.js /tmp/$TAG.json; rc=\$?; rm -f .$TAG.js /tmp/$TAG.json; exit \$rc'"
+pve "pct exec $CT -- bash -c 'cd $APP && /opt/node/bin/node .$TAG.js /tmp/$TAG.json; rc=\$?; rm -f .$TAG.js /tmp/$TAG.json; exit \$rc'"

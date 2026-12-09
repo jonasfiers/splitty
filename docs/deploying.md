@@ -38,20 +38,21 @@ Node installed at all and only ever receives a tarball of the finished
 loads under the Node ABI it was built or prebuilt for.
 
 - devbox runs **Node 26** (official tarball in `/opt/node26`, since 2026-12-09)
-- CT104 (and QA) run **Node 24**, at `/opt/node24`
+- CT104 (and QA) run **Node 26** (since 2026-12-09), at `/opt/node` (version-neutral path; the previous Node is kept
+  next to it for rollback, e.g. `/opt/node24`)
 
 Installing `node_modules` on devbox and copying the tree to CT104 would ship a
 `bcrypt.node` for the wrong ABI, and `splitty-api.service` would fail to
 start. So `npm ci --omit=dev` always runs **on CT104**, with
-`/opt/node24/bin/npm`, as the `splitty` service account. The deploy then
-hashes with bcrypt under Node 24 before cutting over, so an ABI mistake fails
+`/opt/node/bin/npm`, as the `splitty` service account. The deploy then
+hashes with bcrypt under the container's Node before cutting over, so an ABI mistake fails
 the deploy instead of the service.
 
 Two related traps:
 
-- `/opt/node24/bin/npm` has an `#!/usr/bin/env node` shebang and there is no
+- `/opt/node/bin/npm` has an `#!/usr/bin/env node` shebang and there is no
   `node` on the default `PATH`. Calling npm by absolute path is *not* enough —
-  `/opt/node24/bin` has to be on `PATH`.
+  `/opt/node/bin` has to be on `PATH`.
 - The `splitty` account's shell is `nologin`, so only `runuser -u splitty --`
   (which execs directly rather than through a login shell) works.
 
@@ -70,7 +71,7 @@ publish an unpushed frontend change.
 | devbox (CT111) | dev repo, **build host**, where `deploy.sh` runs   |
 | pve   | Proxmox host; the only way into the containers (`pct exec`) |
 | CT101 | native nginx; serves `/var/www/splitty`, proxies `/api/` to CT104:3000 |
-| CT104 | `splitty-api.service` (`/opt/splitty-api-node24`) + `neo4j.service` |
+| CT104 | `splitty-api.service` (`/opt/splitty-api`) + `neo4j.service` |
 
 The addresses are not in the repo: `deploy.sh`, `deploy-qa.sh` and
 `test-api.sh` read them from `scripts/deploy.env` (git-ignored). Copy
@@ -133,12 +134,12 @@ written into file-by-file; it changes identity in a single `rename(2)`, and
 the outgoing build is kept at `/var/www/splitty.prev`.
 
 **API (CT104).** `git pull` in `/opt/splitty` → rsync `api/` into an empty
-`/opt/splitty-api-node24.new` → derive its `package-lock.json` from the root
-lock → `npm ci --omit=dev` with Node 24 → gates: bcrypt hashes, `npm ls
+`/opt/splitty-api.new` → derive its `package-lock.json` from the root
+lock → `npm ci --omit=dev` with the container's Node → gates: bcrypt hashes, `npm ls
 --omit=dev --all` is clean, `index.js` parses → log the top-level versions and
 `npm audit --omit=dev` (findings are not fatal) → stop the service, swap the
 directory, start. The outgoing app dir is kept at
-`/opt/splitty-api-node24.prev`. The live layout is unchanged: the app dir
+`/opt/splitty-api.prev`. The live layout is unchanged: the app dir
 holds the API's files, one `node_modules/` and that derived lock.
 
 ### Which dependency versions the servers run
@@ -210,7 +211,7 @@ replace a healthy version with an older one. The remote script signals this
 with exit code 10 (pre-cutover) versus 11 (post-cutover).
 
 Rejected versions are kept as `/var/www/splitty.failed` and
-`/opt/splitty-api-node24.failed` for inspection. Delete them once you have
+`/opt/splitty-api.failed` for inspection. Delete them once you have
 looked.
 
 ### Testing the rollback
@@ -272,7 +273,7 @@ The route planner identifies itself to Transitous as `Splitty/<api version> (<AP
 
 Uploaded tickets are files on CT104, not data in Neo4j, and none of what they need is something `deploy.sh` sets up:
 
-- **A directory outside the app dir.** A deploy swaps `/opt/splitty-api-node24` for a fresh copy, so anything stored inside it would vanish with the previous release. The API reads the location from `UPLOAD_DIR` in `/etc/splitty-api.env`; without it, it falls back to `../uploads` next to the app dir, which the service may not write to.
+- **A directory outside the app dir.** A deploy swaps `/opt/splitty-api` for a fresh copy, so anything stored inside it would vanish with the previous release. The API reads the location from `UPLOAD_DIR` in `/etc/splitty-api.env`; without it, it falls back to `../uploads` next to the app dir, which the service may not write to.
 - **Write access under `ProtectSystem=strict`.** The unit makes the whole filesystem read-only except `ReadWritePaths`. Either add the upload directory there or let systemd own it with `StateDirectory=`; otherwise every upload fails with `EROFS` while everything else works.
 - **A larger body limit on CT101.** nginx rejects request bodies over 1 MB by default, long before the API's own 10 MB limit is reached. `location /api/` needs `client_max_body_size` raised to a little over 10 MB, or uploads of real PDFs fail with a 413 that never reaches CT104.
 
@@ -455,7 +456,7 @@ refreshed from a production copy taken before the migration, run `phase1`
 **Rolling back.** Once the new API has been deployed, it writes labels only,
 so going back to the previous API at any point (before or after phase 2)
 means: run `rollback` first, then restore the previous API from
-`/opt/splitty-api-node24.prev`.
+`/opt/splitty-api.prev`.
 
 No index is needed for the labels; the repo creates no indexes or constraints.
 

@@ -10,7 +10,7 @@
 #
 #  The same two build rules as scripts/deploy.sh apply, for the same reasons:
 #  the frontend is built here on devbox, and the API's dependencies are
-#  installed in the container with its own Node 24 (bcrypt is ABI-specific).
+#  installed in the container with its own Node (/opt/node; bcrypt is ABI-specific).
 #
 #  TOPOLOGY
 #  --------

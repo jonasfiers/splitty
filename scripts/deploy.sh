@@ -17,10 +17,10 @@
 #
 #  2. THE API'S DEPENDENCIES ARE INSTALLED ON CT104. NEVER ON DEVBOX.
 #     api/package.json depends on bcrypt, a native addon whose binary is tied to a
-#     specific Node ABI. devbox runs Node 26; CT104 runs Node 24 at
-#     /opt/node24. Installing on devbox and copying the tree over would ship a
+#     specific Node ABI. devbox and CT104 both run Node 26, but CT104 uses its own
+#     copy at /opt/node. Installing on devbox and copying the tree over would ship a
 #     bcrypt.node for the wrong ABI and splitty-api.service would fail to
-#     start. So `npm ci --omit=dev` runs on CT104 with /opt/node24/bin/npm,
+#     start. So `npm ci --omit=dev` runs on CT104 with /opt/node/bin/npm,
 #     as the splitty service account, every time — installing exactly the
 #     versions in the committed root package-lock.json (via a lock derived
 #     from it by scripts/api-lock-from-root.js), never a host-local lock.
@@ -169,7 +169,7 @@ ship() {
 # ------------------------------------------------------------ health gate ---
 live_api_check() {
   ship "$CT_API" "${SCRIPT_DIR}/api-live-check.js" /var/tmp/api-live-check.js || return 1
-  pve_ssh "pct exec $CT_API -- bash -c 'runuser -u splitty -- /opt/node24/bin/node --env-file=/etc/splitty-api.env /var/tmp/api-live-check.js /opt/splitty-api-node24; rc=\$?; rm -f /var/tmp/api-live-check.js; exit \$rc'" \
+  pve_ssh "pct exec $CT_API -- bash -c 'runuser -u splitty -- /opt/node/bin/node --env-file=/etc/splitty-api.env /var/tmp/api-live-check.js /opt/splitty-api; rc=\$?; rm -f /var/tmp/api-live-check.js; exit \$rc'" \
     | sed 's/^/           /'
 }
 
@@ -398,7 +398,7 @@ if $DRY_RUN; then
   fi
   if $DO_API; then
     log "CT104 splitty-api.service: $(ct_capture "$CT_API" systemctl is-active splitty-api.service)"
-    log "CT104 /opt/splitty-api-node24.prev: $(ct_capture "$CT_API" bash -c 'test -d /opt/splitty-api-node24.prev && echo present || echo absent')"
+    log "CT104 /opt/splitty-api.prev: $(ct_capture "$CT_API" bash -c 'test -d /opt/splitty-api.prev && echo present || echo absent')"
   fi
 else
   if $DO_WEB; then ct_exec "$CT_WEB" bash /root/deploy-ct101-web.sh state; fi
@@ -489,10 +489,10 @@ if $DO_API; then
   if $DRY_RUN; then
     plan "CT104: git -C /opt/splitty fetch && merge --ff-only origin/$BRANCH"
     plan "CT104: verify HEAD == $COMMIT_SHORT"
-    plan "CT104: rsync /opt/splitty/api/ -> empty /opt/splitty-api-node24.new (no node_modules, no lock)"
+    plan "CT104: rsync /opt/splitty/api/ -> empty /opt/splitty-api.new (no node_modules, no lock)"
     plan "CT104: scripts/api-lock-from-root.js package-lock.json -> .new/package-lock.json"
     plan "CT104: chown -R splitty:splitty .new"
-    plan "CT104: /opt/node24/bin/npm ci --omit=dev  (as splitty, Node 24 ABI)"
+    plan "CT104: /opt/node/bin/npm ci --omit=dev  (as splitty, the container's Node ABI)"
     plan "CT104: verify bcrypt hashes, npm ls is clean, index.js parses; log versions + npm audit"
     plan "CT104: stop splitty-api, mv live -> .prev, mv .new -> live, start"
   else
@@ -554,7 +554,7 @@ if $DRY_RUN; then
   log "DRY RUN — no host was modified."
   log "commit that would be deployed: $COMMIT_SHORT ($COMMIT_SUBJECT)"
   $DO_WEB && log "web: would build on devbox and publish to CT101:/var/www/splitty"
-  $DO_API && log "api: would pull on CT104 and rebuild /opt/splitty-api-node24"
+  $DO_API && log "api: would pull on CT104 and rebuild /opt/splitty-api"
   exit 0
 fi
 
@@ -567,8 +567,8 @@ else
   log "web:     not deployed this run"
 fi
 if $API_DEPLOYED; then
-  log "api:     npm ci on CT104 with /opt/node24/bin/npm (root lock) -> /opt/splitty-api-node24"
-  log "         rollback target: CT104:/opt/splitty-api-node24.prev"
+  log "api:     npm ci on CT104 with /opt/node/bin/npm (root lock) -> /opt/splitty-api"
+  log "         rollback target: CT104:/opt/splitty-api.prev"
   log "         service: $(ct_capture "$CT_API" systemctl is-active splitty-api.service)"
 else
   log "api:     not deployed this run"

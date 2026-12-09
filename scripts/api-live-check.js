@@ -14,7 +14,7 @@
 // Exit 1 when a route fails (deploy.sh then rolls back); a group that doesn't
 // add up is only a warning, so an old data problem never undoes a deploy.
 const path = require('path');
-const app = process.argv[2] || '/opt/splitty-api-node24';
+const app = process.argv[2] || '/opt/splitty-api';
 const neo4j = require(path.join(app, 'node_modules/neo4j-driver'));
 const jwt = require(path.join(app, 'node_modules/jsonwebtoken'));
 

@@ -12,7 +12,7 @@ set -euo pipefail
 STAMP="$1"
 BASE=/opt/splitty-api-test
 APP="$BASE/app"
-NODE_BIN=/opt/node24/bin
+NODE_BIN=/opt/node/bin
 log() { printf '    [ct116] %s\n' "$*"; }
 
 exec 9>/run/lock/splitty-api-test.lock
@@ -29,7 +29,7 @@ as_splitty() { runuser -u splitty -- env PATH="$NODE_BIN:/usr/bin:/bin" HOME=/va
 
 # A run that was cut off can leave its API behind on the test port, and the
 # next run would then talk to it (with another JWT secret). Clear it first.
-for pid in $(pgrep -u splitty -f '^/opt/node24/bin/node index.js$' || true); do
+for pid in $(pgrep -u splitty -f '^/opt/node/bin/node index.js$' || true); do
   case "$(readlink "/proc/$pid/cwd")" in "$APP"*) kill "$pid" && log "stopped a leftover test API (pid $pid)" ;; esac
 done
 

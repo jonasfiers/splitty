@@ -7,10 +7,11 @@
 # WHY THE API'S DEPENDENCIES ARE INSTALLED HERE AND NOT ON DEVBOX
 # ---------------------------------------------------------------
 # api/package.json depends on bcrypt, a native addon whose binary is tied to a
-# specific Node ABI. devbox runs Node 26, CT104 runs Node 24 (/opt/node24).
+# specific Node ABI. devbox and CT104 both run Node 26, but CT104 uses its own copy
+# (/opt/node), and the ABI can differ between them after an upgrade.
 # A node_modules tree installed on devbox and copied here would ship a
 # bcrypt.node for the wrong ABI and the service would fail to start.
-# So dependency installation happens here, with /opt/node24/bin/npm, always.
+# So dependency installation happens here, with /opt/node/bin/npm, always.
 #
 # WHICH VERSIONS GET INSTALLED
 # ----------------------------
@@ -22,8 +23,8 @@
 # rewrites the lock, and starts from an empty node_modules. QA (CT116) does
 # the same, so QA runs what production will run.
 #
-# Note /opt/node24/bin/npm has an `#!/usr/bin/env node` shebang and there is no
-# `node` on the default PATH, so npm must be invoked with /opt/node24/bin ON
+# Note /opt/node/bin/npm has an `#!/usr/bin/env node` shebang and there is no
+# `node` on the default PATH, so npm must be invoked with /opt/node/bin ON
 # PATH — using npm's absolute path alone is not enough.
 #
 # EXIT CODES (deploy.sh depends on these to decide whether to roll back)
@@ -41,12 +42,12 @@
 set -Eeuo pipefail
 
 CHECKOUT="/opt/splitty"
-APP="/opt/splitty-api-node24"
+APP="/opt/splitty-api"
 NEW="${APP}.new"
 PREV="${APP}.prev"
 FAILED="${APP}.failed"
 SERVICE="splitty-api.service"
-NODE_BIN="/opt/node24/bin"
+NODE_BIN="/opt/node/bin"
 APP_USER="splitty"
 APP_GROUP="splitty"
 NPM_HOME="/var/tmp/splitty-npm-home"
@@ -155,7 +156,7 @@ case "$cmd" in
     # Prove the tree is complete and actually works under this Node before
     # cutting over. bcrypt is the native, ABI-sensitive one — precisely what a
     # devbox-side install, or an install script npm withheld, would break.
-    log "verifying the built tree under Node 24"
+    log "verifying the built tree under $(${NODE_BIN}/node -v)"
     as_app_user node -e "require('bcrypt').hashSync('x', 4); console.log('    [ct104] bcrypt (native) hashes OK under Node ' + process.versions.node)"
     if ! ls_out="$(as_app_user npm ls --omit=dev --all 2>&1)"; then
       printf '%s\n' "$ls_out" | sed 's/^/    [ct104]   /' >&2
