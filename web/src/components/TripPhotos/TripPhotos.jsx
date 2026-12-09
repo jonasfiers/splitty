@@ -238,10 +238,24 @@ export function PhotoViewer({ photos, index, onClose }) {
   }, [go, onClose])
   const [loaded, setLoaded] = useState(() => new Set())
   const { frameRef, zoom, touch } = usePinchZoom(at, go)
+  // Neighbours: fetch AND decode their previews now, and mark them loaded, so
+  // stepping to one shows it at once. Without the decode (and the mark) the new
+  // <img> stayed invisible for a frame or more until its own onLoad, which
+  // showed as a brief black flash between photos.
+  const requested = useRef(new Set())
+  const open = useRef(true)
+  useEffect(() => { open.current = true; return () => { open.current = false } }, [])
   useEffect(() => {
     for (const n of [at + 1, at - 1, at + 2]) {
       const q = photos[n]
-      if (q) new Image().src = photoSrc(q.preview)
+      if (!q || q.play || requested.current.has(q.id)) continue
+      requested.current.add(q.id)
+      const img = new Image()
+      img.src = photoSrc(q.preview)
+      img.decode().then(
+        () => { if (open.current) setLoaded(s => new Set(s).add(q.id)) },
+        () => requested.current.delete(q.id) // failed: the <img>'s own onLoad still covers it
+      )
     }
   }, [at, photos])
   const p = photos[at]
