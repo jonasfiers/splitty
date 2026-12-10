@@ -294,6 +294,21 @@ function resolveCurrency(text, currencies, prefer = []) {
     return notHere;
 }
 
+// A currency the sentence writes out unmistakably: an enabled code as a
+// word in capitals ("30 USD"; not "all", which is also Albania's code) or a country's dollar ("US$", "NT$", "CA$", "A$", "HK$").
+// Its code, when exactly one enabled currency is written so; else null.
+function currencyWritten(sentence, currencies) {
+    const found = new Set();
+    for (const w of words(sentence)) {
+        if (/^[A-Z]{3}$/.test(w) && currencies.some(c => c.iso === w)) found.add(w);
+    }
+    for (const m of sentence.matchAll(/(?<![\p{L}\p{N}])([A-Za-z]{1,2}\$)/gu)) {
+        const r = resolveCurrency(m[1], currencies);
+        if (r.iso) found.add(r.iso);
+    }
+    return found.size === 1 ? [...found][0] : null;
+}
+
 // Whether the sentence itself names currency `iso`: its code as a word, its
 // symbol, or its noun ("euro(s)", "dollar(s)", "yen"). The model also
 // answers the group's currency when none was said.
@@ -352,8 +367,14 @@ function mapResult(raw, ctx) {
     // the amounts below are in, so the form applies the two together.
     const fallback = ctx.defaultIso ?? ctx.groupIso;
     let iso = fallback;
-    if (text(raw.currency)) {
-        const r = resolveCurrency(raw.currency, ctx.currencies, [fallback, ctx.groupIso]);
+    // The model may answer "$" for "US$" or nothing for "30 USD": then an
+    // explicit currency written in the sentence itself counts.
+    const fromSentence = currencyWritten(ctx.sentence, ctx.currencies);
+    const r = text(raw.currency) ? resolveCurrency(raw.currency, ctx.currencies, [fallback, ctx.groupIso]) : null;
+    if (fromSentence && (!r || r.flag || !currencyInSentence(r.iso, ctx.sentence))) {
+        iso = fromSentence;
+        fill('currencyIso', iso);
+    } else if (r) {
         if (r.flag) flag('currencyIso', r.flag);
         else if (currencyInSentence(r.iso, ctx.sentence)) { iso = r.iso; fill('currencyIso', iso); }
         else if (r.iso !== fallback && r.iso !== ctx.groupIso) flag('currencyIso', `Currency left as it is: ${r.iso} is not in the sentence`);
@@ -491,5 +512,5 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
 
 module.exports = {
     SCHEMA, SYSTEM, SENTENCE_MAX, cleanText, cleanSentence, buildMessages,
-    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
+    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, currencyWritten, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
 };

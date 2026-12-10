@@ -353,3 +353,19 @@ test('today: the device\'s date within a day of the server\'s, else the server\'
     assert.equal(s.pickToday('2026-12-10', now), '2026-12-10');
     for (const bad of ['2026-12-12', '2026-12-08', '2026-02-30', 'today', 20261210, undefined]) assert.equal(s.pickToday(bad, now), '2026-12-10', String(bad));
 });
+
+test('a currency written out in the sentence counts when the model\'s answer is missing or unclear', () => {
+    const r = map('US$30 for gas, Bram and me', { amount: 30, currency: '$' });
+    assert.deepEqual([r.prefill.currencyIso, r.prefill.amount], ['USD', 3000]);
+    assert.ok(r.filled.includes('currencyIso'));
+    assert.deepEqual(r.flags, []);
+    assert.equal(map('NT$300 bubble tea', { amount: 300, currency: null }).prefill.currencyIso, 'TWD');
+    assert.equal(map('Lunch 30 USD', { amount: 30, currency: null }).prefill.currencyIso, 'USD');
+    assert.equal(map('Lunch 30 USD', { amount: 30, currency: 'EUR' }).prefill.currencyIso, 'USD', 'the model\'s EUR is not in the sentence');
+    assert.equal(s.currencyWritten('30 TWD or 30 USD', CURRENCIES), null, 'two: neither');
+    assert.equal(s.currencyWritten('for all of us', [{ iso: 'ALL' }]), null, 'a word, not a code');
+    const prod = { currencies: [{ iso: 'EUR' }, { iso: 'JPY' }, { iso: 'TWD' }] };
+    const notEnabled = map('US$30 for gas', { amount: 30, currency: '$' }, prod);
+    assert.equal(notEnabled.prefill.currencyIso, 'EUR');
+    assert.deepEqual(messages(notEnabled), ['Which dollar? Not set: $']);
+});

@@ -24,7 +24,8 @@ not place listed at the top. The user checks and saves as usual: the model never
   every member, whatever names the model lists; amounts to minor units (a number that is not written in
   the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; a word several currencies
   share ("$", "dollars", "pesos") is only the form's or the group's currency when that is one, else a flag, never
-  another dollar; "US$", "NT$", "USD" that one if enabled), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
+  another dollar; "US$", "NT$", "USD" that one if enabled; a code in capitals or a country's dollar written in the
+  sentence wins when the model's currency is missing, unclear or not in the sentence), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
   ahead (today's date is never marked, it is the form's default); the speaker's own exact full name
   counts as "me" (the model sometimes writes it for "me") when the sentence speaks in the first person, unless another
   member has the same full name, weights (nights) split by largest remainder. Amount splits are not rescaled.
