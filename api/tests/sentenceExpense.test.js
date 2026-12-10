@@ -242,3 +242,19 @@ test('today\'s date is the form\'s own start, not marked as from the sentence', 
     assert.deepEqual(r.flags, []);
     assert.ok(map('Yesterday 9', { amount: 9, date: '2026-12-09' }).filled.includes('date'));
 });
+
+test('the speaker\'s own full name, written by the model for "me", is the speaker', () => {
+    const r = map('Bram paid 25 for the museum, only for me and him', { amount: 25, payer: 'Bram', participants: ['Anna Test', 'Bram'], split: 'equal' });
+    assert.deepEqual(r.prefill.shares.filter(x => x.included).map(x => x.userId), [BRAM, ANNA]);
+    assert.deepEqual(r.flags, []);
+    assert.equal(map('I paid 9', { amount: 9, payer: 'anna test' }).prefill.paidByUserId, ANNA, 'case and accents ignored');
+    // Someone else's full name is still grounded: two Annas, speaker Bram.
+    const members = [...MEMBERS, { id: ANNA2, name: 'Anna Peeters' }];
+    const other = map('Anna paid 20 for pizza', { amount: 20, payer: 'Anna Test' }, { members, meId: BRAM });
+    assert.equal(other.prefill.paidByUserId, undefined);
+    assert.deepEqual(messages(other), ['Paid by left as you: Two members match Anna']);
+    // A full name the speaker shares with another member: not taken as the speaker.
+    const twins = [...MEMBERS, { id: 'u-anna3', name: 'Anna Test' }];
+    const twin = map('Bram paid 25 for me', { amount: 25, payer: 'Bram', participants: ['Anna Test'] }, { members: twins });
+    assert.equal(twin.prefill.shares, undefined);
+});

@@ -18,7 +18,8 @@ not place listed at the top. The user checks and saves as usual: the model never
   name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
   start; two matches or none = a flag, never a guess; amounts to minor units (a number that is not written in
   the sentence is refused), currency by code/symbol/name, category by exact leaf name, dates a year back to a month
-  ahead (today's date is never marked, it is the form's default), weights (nights) split by largest remainder. Amount splits are not rescaled.
+  ahead (today's date is never marked, it is the form's default); the speaker's own exact full name
+  counts as "me" (the model sometimes writes it for "me"), unless another member has the same full name, weights (nights) split by largest remainder. Amount splits are not rescaled.
 - Errors: 503 model unreachable/5xx, 504 too slow, 429 busy or rate limit, 422 nothing usable. The sheet then says the
   assistant isn't available and the form works as always.
 - Log: one line per call, `[sentence] user=<id> ms=<n> outcome=ok|timeout|unavailable|busy|unreadable flags=<n>`. The
