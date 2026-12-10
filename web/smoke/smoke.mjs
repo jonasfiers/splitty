@@ -214,6 +214,30 @@ try {
   })()`)
   await sleep(100)
   expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-mark')].length`) === 3, 'changing a field takes its marker away')
+  // Two sentences in a row: the second names no currency, so its amount is
+  // in the form's currency from before the first (euros), not in yen.
+  const say = async text => {
+    await evaluate(`document.querySelector('.sentence-entry').click()`)
+    await sleep(400)
+    await evaluate(`(() => {
+      const t = document.querySelector('.sentence-sheet textarea')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)})
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await sleep(100)
+    await evaluate(`[...document.querySelectorAll('.sentence-sheet button')].find(b => b.textContent === 'Fill in')?.click()`)
+    for (let i = 0; i < 20 && await evaluate(`!!document.querySelector('.sheet-overlay')`); i++) await sleep(150)
+    await sleep(300)
+    return evaluate(`(() => {
+      const group = label => [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label')?.textContent.startsWith(label))
+      return { currency: group('Currency')?.textContent, amount: group('Amount')?.querySelector('input')?.value, description: group('Description')?.querySelector('input')?.value }
+    })()`)
+  }
+  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
+  const ramen = await say('I paid 3000 yen for ramen with Robin')
+  expect(/JPY/.test(ramen.currency) && ramen.amount === '¥ 3000', `a sentence in yen: the form in yen (${JSON.stringify(ramen)})`)
+  const coffee = await say('I paid 12,50 for coffee with Robin')
+  expect(/EUR/.test(coffee.currency) && coffee.amount === '€ 12.50' && coffee.description === '', `then one without a currency: back to euros, 12.50, the ramen gone (${JSON.stringify(coffee)})`)
   server.setAdmin(false)
   const sentenceErrs = takeErrors()
   expect(sentenceErrs.length === 0, `no errors${sentenceErrs.length ? ` — ${sentenceErrs.join(' | ')}` : ''}`)

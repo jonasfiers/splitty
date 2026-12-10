@@ -201,26 +201,48 @@ export default function ExpenseFormPage() {
     setShares(prev => (isEqualSplit(prev) ? recalculate(prev, form.amount, form.paidByUserId) : prev))
   }, [form.amount])
 
-  // A sentence's answer fills in only what the sentence said (`filled`);
-  // everything else stays as it is: a trip item's details, what the user
-  // typed, what an earlier sentence filled in (still marked).
+  // The form as it was before the first sentence (a trip item's details,
+  // what the user typed): a later sentence that does not state a field an
+  // earlier one filled puts that field back to this, so sentences do not
+  // pile up. Fields the user changed by hand since are not marked any more
+  // and stay as they are.
+  const beforeSentence = useRef(null)
+  const back = field => marked.has(field) && beforeSentence.current
+  // The currency an amount without one is in: the form's, or the one from
+  // before the sentences when the earlier sentence set it (and its amount is
+  // going back too, or empty). The server converts with it.
+  const sentenceCurrency = () => (back('currencyIso') && (marked.has('amount') || !form.amount)
+    ? beforeSentence.current.form.currencyIso
+    : form.currencyIso)
+
+  // A sentence's answer (`filled`: what the sentence stated) onto the form.
+  // A description is only filled in when there is none yet or an earlier
+  // sentence wrote it: a trip item's title or the user's own stays.
   const fillFromSentence = ({ prefill: p, filled, flags: left }) => {
+    beforeSentence.current ??= { form, shares }
+    const was = beforeSentence.current
     const said = f => filled.includes(f)
-    const amount = said('amount') ? p.amount : form.amount
-    const payer = said('paidByUserId') ? p.paidByUserId : form.paidByUserId
-    setForm(f => ({
-      ...f,
-      ...(said('description') && { description: p.description }),
-      ...(said('categoryId') && { categoryId: p.categoryId }),
-      ...(said('date') && { date: p.date }),
-      ...(said('currencyIso') && { currencyIso: p.currencyIso }),
-      amount,
-      paidByUserId: payer,
-    }))
-    // Shares said: as said. Otherwise the amount effect re-splits an equal
-    // split for a new amount, as when the user types one.
-    if (said('shares')) applyShares(p, users, amount, payer)
-    setMarked(m => new Set([...m, ...filled]))
+    const descriptionFree = !form.description || marked.has('description')
+    const value = (field, from) => (said(field) ? from : back(field) ? was.form[field] : form[field])
+    const next = {
+      description: said('description') && descriptionFree ? p.description : back('description') ? was.form.description : form.description,
+      categoryId: value('categoryId', p.categoryId),
+      date: value('date', p.date),
+      amount: value('amount', p.amount),
+      paidByUserId: value('paidByUserId', p.paidByUserId),
+      // Always the server's: the currency the amounts are in.
+      currencyIso: p.currencyIso || form.currencyIso,
+    }
+    setForm(f => ({ ...f, ...next }))
+    if (said('shares')) applyShares(p, users, next.amount, next.paidByUserId)
+    else if (back('shares')) {
+      loaded.current = null
+      setShares(isEqualSplit(was.shares) ? recalculate(was.shares, next.amount, next.paidByUserId) : was.shares)
+    }
+    // Shares neither said nor from a sentence: the amount effect re-splits an
+    // equal split for a new amount, as when the user types one.
+    const stillMarked = [...marked].filter(f => (!said(f) && !back(f)) || (f === 'currencyIso' && next.currencyIso !== was.form.currencyIso))
+    setMarked(new Set([...stillMarked, ...filled.filter(f => f !== 'description' || descriptionFree)]))
     setFlags(left)
     setError('')
     setSentenceOpen(false)
@@ -501,6 +523,7 @@ export default function ExpenseFormPage() {
       {sentenceOpen && (
         <SentenceSheet
           groupId={groupId}
+          currencyIso={sentenceCurrency()}
           sentence={sentence}
           onSentence={setSentence}
           willReplace={Boolean(form.description || Number(form.amount) || form.categoryId)}

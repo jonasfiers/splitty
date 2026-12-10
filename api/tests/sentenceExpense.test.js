@@ -101,7 +101,8 @@ test('currency: code, symbol or name from Intl; unstated is the group\'s, not ma
     assert.equal(iso('30 euros', 'euros'), 'EUR');
     assert.equal(iso('30 euro', 'euro'), 'EUR');
     assert.equal(iso('30 EUR', 'eur'), 'EUR');
-    assert.equal(iso('$30 for gas', '$'), 'USD');
+    assert.equal(iso('US$30 for gas', 'US$'), 'USD');
+    assert.equal(iso('30 USD for gas', 'USD'), 'USD');
     assert.equal(iso('30 yen', 'yen'), 'JPY');
     assert.equal(iso('30 Japanese yen', 'Japanese Yen'), 'JPY');
     assert.equal(iso('NT$30 bubble tea', 'NT$'), 'TWD');
@@ -109,18 +110,49 @@ test('currency: code, symbol or name from Intl; unstated is the group\'s, not ma
     const plain = map('Lunch 12', { amount: 12 });
     assert.equal(plain.prefill.currencyIso, 'EUR');
     assert.ok(!plain.filled.includes('currencyIso'));
-    assert.deepEqual(messages(map('30 pounds', { amount: 30, currency: 'pounds' })), ['Not a currency in Splitty: pounds']);
+    assert.deepEqual(messages(map('30 pounds', { amount: 30, currency: 'pounds' })), ['Which pound? Not set: pounds']);
+    assert.deepEqual(messages(map('30 GBP', { amount: 30, currency: 'GBP' })), ['Not a currency in Splitty: GBP']);
+    assert.deepEqual(messages(map('30 zorkmids', { amount: 30, currency: 'zorkmids' })), ['Not a currency in Splitty: zorkmids']);
 });
 
-test('several dollars: the group\'s own, else US dollars, else a flag', () => {
-    assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }).prefill.currencyIso, 'USD', 'EUR group: US dollars');
-    assert.equal(map('$30', { amount: 30, currency: '$' }, { groupIso: 'TWD' }).prefill.currencyIso, 'TWD', 'TWD group: its own dollar');
-    assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }, { groupIso: 'TWD' }).prefill.currencyIso, 'TWD');
-    const noUsd = { currencies: [{ iso: 'EUR' }, { iso: 'TWD' }, { iso: 'CAD' }] };
-    const r = map('30 dollars', { amount: 30, currency: 'dollars' }, noUsd);
-    assert.deepEqual(messages(r), ['Several currencies match dollars']);
-    assert.ok(!r.filled.includes('currencyIso'));
-    assert.equal(map('C$30', { amount: 30, currency: 'CA$' }, noUsd).prefill.currencyIso, 'CAD');
+test('"$" and "dollars" alone: only the form\'s or the group\'s own dollar, never another one', () => {
+    const prod = { currencies: [{ iso: 'EUR' }, { iso: 'JPY' }, { iso: 'TWD' }] }; // what QA and production have
+    for (const [sentence, currency] of [['$30 for gas', '$'], ['30 dollars for gas', 'dollars'], ['30 dollar', 'dollar']]) {
+        const r = map(sentence, { amount: 30, currency }, prod);
+        assert.equal(r.prefill.currencyIso, 'EUR', sentence);
+        assert.ok(!r.filled.includes('currencyIso'), sentence);
+        assert.deepEqual(messages(r), [`Which dollar? Not set: ${currency}`], sentence);
+    }
+    assert.deepEqual(messages(map('$30', { amount: 30, currency: '$' })), ['Which dollar? Not set: $'], 'not US dollars either');
+    assert.equal(map('$30', { amount: 30, currency: '$' }, { ...prod, groupIso: 'TWD' }).prefill.currencyIso, 'TWD', 'a TWD group: its own dollar');
+    assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }, { ...prod, groupIso: 'TWD' }).prefill.currencyIso, 'TWD');
+    assert.equal(map('$30', { amount: 30, currency: '$' }, { ...prod, defaultIso: 'TWD' }).prefill.currencyIso, 'TWD', 'the form set to TWD');
+    assert.equal(map('$30', { amount: 30, currency: '$' }, { groupIso: 'USD' }).prefill.currencyIso, 'USD');
+    // Named explicitly: that one if enabled, else a flag.
+    assert.equal(map('NT$30', { amount: 30, currency: 'NT$' }, prod).prefill.currencyIso, 'TWD');
+    assert.deepEqual(messages(map('US$30', { amount: 30, currency: 'US$' }, prod)), ['Not a currency in Splitty: US$']);
+    assert.deepEqual(messages(map('30 USD', { amount: 30, currency: 'USD' }, prod)), ['Not a currency in Splitty: USD']);
+    assert.equal(map('C$30', { amount: 30, currency: 'CA$' }, { currencies: [{ iso: 'EUR' }, { iso: 'CAD' }] }).prefill.currencyIso, 'CAD');
+    assert.equal(map('30 yen', { amount: 30, currency: '¥' }, prod).prefill.currencyIso, 'JPY', '¥ is the yen\'s own symbol');
+});
+
+test('the form\'s currency, when the sentence names none, is what the amount is in', () => {
+    // The form is on JPY (picked by hand or by an earlier sentence): 0 decimals.
+    const jpy = map('Ramen 1250 with Bram', { amount: 1250 }, { defaultIso: 'JPY' });
+    assert.equal(jpy.prefill.currencyIso, 'JPY');
+    assert.equal(jpy.prefill.amount, 1250);
+    assert.ok(!jpy.filled.includes('currencyIso'));
+    // The form on EUR: 2 decimals.
+    const eur = map('Coffee 12,50 with Bram', { amount: 12.5 }, { defaultIso: 'EUR' });
+    assert.deepEqual([eur.prefill.currencyIso, eur.prefill.amount], ['EUR', 1250]);
+    // A sentence in yen on a euro form: yen, marked.
+    const yen = map('I paid 3000 yen for ramen', { amount: 3000, currency: 'yen' }, { defaultIso: 'EUR' });
+    assert.deepEqual([yen.prefill.currencyIso, yen.prefill.amount], ['JPY', 3000]);
+    assert.ok(yen.filled.includes('currencyIso'));
+    // 12,50 on a yen form cannot be: left empty, said.
+    const bad = map('Coffee 12,50', { amount: 12.5 }, { defaultIso: 'JPY' });
+    assert.equal(bad.prefill.amount, undefined);
+    assert.match(messages(bad)[0], /more than 0 decimals/);
 });
 
 test('a currency counts only when the sentence names it', () => {
@@ -129,8 +161,8 @@ test('a currency counts only when the sentence names it', () => {
     assert.deepEqual(group.flags, []);
     const other = map('Chloé paid 9 for parking', { amount: 9, currency: 'USD' });
     assert.equal(other.prefill.currencyIso, 'EUR');
-    assert.deepEqual(messages(other), ["Currency left as the group's: USD is not in the sentence"]);
-    assert.ok(map('30 dollars for gas', { amount: 30, currency: 'USD' }).filled.includes('currencyIso'), 'named by its noun');
+    assert.deepEqual(messages(other), ['Currency left as it is: USD is not in the sentence']);
+    assert.ok(map('30 US dollars for gas', { amount: 30, currency: 'USD' }).filled.includes('currencyIso'), 'named by its noun');
     assert.ok(map('€30 lunch', { amount: 30, currency: 'EUR' }).filled.includes('currencyIso'), 'named by its symbol');
 });
 
@@ -300,6 +332,8 @@ test('"for everyone": every member, equally, without a flag per name', () => {
         ['Bram betaalde 30 voor iedereen', ['iedereen']],
         ['Bram paid 30 for the three of us', ['Bram', 'Chloé', 'me']],
         ['Bram paid 30 for us all', ['Bram Test', 'Chloé Test', 'me']],
+        ['Bram paid 30 for everyone', ['Bram', 'Chloé']], // the model missed one: everyone all the same
+        ['Bram paid 30 for everyone', ['Bram', 'Carl']],
     ];
     for (const [sentence, participants] of cases) {
         const r = map(sentence, { amount: 30, payer: 'Bram', participants, split: participants ? 'equal' : null });

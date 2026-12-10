@@ -239,31 +239,59 @@ function currencyNames(iso) {
     return { symbol: symbolOf(iso, 'symbol'), narrow: symbolOf(iso, 'narrowSymbol'), name, noun: norm(name).split(' ').pop() };
 }
 
-// A currency as written ("EUR", "€", "euros", "$", "yen") → { iso } or
-// { flag }. By code, then symbol, then name or its noun ("dollars"). When
-// several fit ("$", "dollars"): the group's own currency if it is one of
-// them, else US dollars if they are, else a flag.
-function resolveCurrency(text, currencies, groupIso) {
+// Nouns several currencies share ("dollar" 22 times, "peso", "pound",
+// "franc"): such a word alone does not say which one.
+let sharedNouns;
+const nounShared = n => {
+    sharedNouns ??= (() => {
+        const counts = new Map();
+        for (const iso of Intl.supportedValuesOf('currency')) {
+            const { noun } = currencyNames(iso);
+            counts.set(noun, (counts.get(noun) ?? 0) + 1);
+        }
+        return new Set([...counts].filter(([, n]) => n > 1).map(([w]) => w));
+    })();
+    return sharedNouns.has(n);
+};
+
+// A currency as written ("EUR", "€", "euros", "US$", "yen") → { iso } or
+// { flag }, among the enabled `currencies`.
+// - A code, a country's own symbol ("NT$", "US$", "€", "¥") or a name or
+//   noun only one currency has ("euro", "yen"): that one, if enabled.
+// - A word several currencies share ("$", "dollars", "pesos"): only one
+//   of `prefer` (the form's currency, then the group's) when it is such a
+//   currency; never another one ("$" in a euro group is not NT$), so else
+//   a flag.
+function resolveCurrency(text, currencies, prefer = []) {
     const shown = cleanText(text, NAME_MAX);
     const upper = shown.toUpperCase();
+    const notHere = { flag: `Not a currency in Splitty: ${shown}` };
     const byIso = currencies.find(c => c.iso === upper);
     if (byIso) return { iso: byIso.iso };
     const all = currencies.map(c => ({ iso: c.iso, ...currencyNames(c.iso) }));
     const t = norm(text);
     const one = t.replace(/s$/, '');
-    const steps = [
-        c => c.symbol.toUpperCase() === upper || c.narrow.toUpperCase() === upper,
-        c => norm(c.name) === t || norm(c.name) === one || c.noun === t || c.noun === one,
-    ];
-    for (const step of steps) {
-        const found = all.filter(step);
-        if (found.length === 1) return { iso: found[0].iso };
-        if (found.length > 1) {
-            const pick = found.find(c => c.iso === groupIso) ?? found.find(c => c.iso === 'USD');
-            return pick ? { iso: pick.iso } : { flag: `Several currencies match ${shown}` };
-        }
+    const unique = found => (found.length === 1 ? { iso: found[0].iso } : null);
+
+    // "US$", "NT$", "CA$": a country's dollar.
+    const country = /^([A-Z]{1,2})\$$/.exec(upper);
+    if (country) return unique(all.filter(c => c.symbol.toUpperCase() === upper || (c.iso.startsWith(country[1]) && c.noun === 'dollar'))) ?? notHere;
+
+    const generic = upper === '$' ? 'dollar' : nounShared(t) ? t : nounShared(one) ? one : null;
+    if (generic) {
+        const iso = prefer.find(p => all.some(c => c.iso === p && c.noun === generic));
+        return iso ? { iso } : { flag: `Which ${generic}? Not set: ${shown}` };
     }
-    return { flag: `Not a currency in Splitty: ${shown}` };
+    const bySymbol = all.filter(c => c.symbol.toUpperCase() === upper);
+    if (bySymbol.length) return unique(bySymbol) ?? { flag: `Which currency is ${shown}? Not set` };
+    const byNarrow = all.filter(c => c.narrow.toUpperCase() === upper);
+    if (byNarrow.length) {
+        const iso = byNarrow.length === 1 ? byNarrow[0].iso : prefer.find(p => byNarrow.some(c => c.iso === p));
+        return iso ? { iso } : { flag: `Which currency is ${shown}? Not set` };
+    }
+    const byName = all.filter(c => norm(c.name) === t || norm(c.name) === one || c.noun === t || c.noun === one);
+    if (byName.length) return unique(byName) ?? { flag: `Which currency is ${shown}? Not set` };
+    return notHere;
 }
 
 // Whether the sentence itself names currency `iso`: its code as a word, its
@@ -319,13 +347,16 @@ function mapResult(raw, ctx) {
 
     if (text(raw.description)) fill('description', cleanText(raw.description, DESCRIPTION_MAX));
 
-    // Not stated: the group's currency, as the form starts with (not "filled").
-    let iso = ctx.groupIso;
+    // Not stated: the form's currency (ctx.defaultIso, what the app sends),
+    // else the group's; not "filled". prefill.currencyIso is always the one
+    // the amounts below are in, so the form applies the two together.
+    const fallback = ctx.defaultIso ?? ctx.groupIso;
+    let iso = fallback;
     if (text(raw.currency)) {
-        const r = resolveCurrency(raw.currency, ctx.currencies, ctx.groupIso);
+        const r = resolveCurrency(raw.currency, ctx.currencies, [fallback, ctx.groupIso]);
         if (r.flag) flag('currencyIso', r.flag);
         else if (currencyInSentence(r.iso, ctx.sentence)) { iso = r.iso; fill('currencyIso', iso); }
-        else if (r.iso !== ctx.groupIso) flag('currencyIso', `Currency left as the group's: ${r.iso} is not in the sentence`);
+        else if (r.iso !== fallback && r.iso !== ctx.groupIso) flag('currencyIso', `Currency left as it is: ${r.iso} is not in the sentence`);
     }
     if (!prefill.currencyIso) prefill.currencyIso = iso;
     const decimals = getDecimals(iso);
@@ -370,19 +401,11 @@ function mapResult(raw, ctx) {
 }
 
 // Whether the sentence says everyone shares ("for everyone", "all of us",
-// "iedereen") and the model's participants agree: none, a word for
-// everyone, or every member by name.
-const EVERYONE_WORDS = new Set(['everyone', 'everybody', 'all', 'all of us', 'us all', 'iedereen', 'allemaal', 'ons allemaal', 'the group', 'the whole group']);
+// "iedereen").
 const EVERYONE_SAID = /\b(everyone|everybody|all of us|us all|all (two|three|four|five|six|seven|eight)( of us)?|the (two|three|four|five|six|seven|eight) of us|the (whole )?group|iedereen|allemaal|met z'?n (allen|tweeen|drieen|vieren))\b/;
-function everyone(participants, ctx) {
-    if (!EVERYONE_SAID.test(norm(ctx.sentence))) return false;
-    if (!participants?.length) return true;
-    if (participants.some(p => EVERYONE_WORDS.has(norm(p)))) return true;
-    // The model may list everyone by name though the sentence names nobody:
-    // fine when the names cover every member.
-    const ids = new Set(participants.map(p => resolveMention(p, ctx.members, ctx.meId).userId));
-    return ctx.members.every(m => ids.has(m.id));
-}
+// The model's own list is not used then: it may name some members and
+// miss one (an odd name, a long list).
+const everyone = ctx => EVERYONE_SAID.test(norm(ctx.sentence));
 
 // Who shares and how, onto prefill.shares (every member, in group order).
 // Anyone who cannot be placed leaves the split as the form starts it
@@ -394,7 +417,7 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
         ? raw.parts.filter(p => p && typeof p === 'object' && text(p.who))
         : [];
     // "For everyone": every member, equally, without a flag per name.
-    if (!parts.length && everyone(participants, ctx)) {
+    if (!parts.length && everyone(ctx)) {
         fill('shares', ctx.members.map(m => ({ userId: m.id, included: true })));
         prefill.split = 'equal';
         return;

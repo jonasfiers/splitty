@@ -8,6 +8,7 @@ import Field from '../Field/Field.jsx'
 // reads it (POST /admin/expense-from-sentence) and the expense form behind
 // is filled in for them to check. Nothing is saved here.
 //
+// currencyIso: what an amount without a currency is in (the form's)
 // sentence, onSentence: the text, kept by the form so it survives closing
 // willReplace: the form already has something in it (the sentence
 // replaces only what it says)
@@ -22,7 +23,7 @@ const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export default function SentenceSheet({ groupId, sentence, onSentence, willReplace, onResult, onClose }) {
+export default function SentenceSheet({ groupId, currencyIso, sentence, onSentence, willReplace, onResult, onClose }) {
   const [reading, setReading] = useState(false)
   const [problem, setProblem] = useState(null) // { message, flags }
   const pending = useRef(null)
@@ -38,7 +39,7 @@ export default function SentenceSheet({ groupId, sentence, onSentence, willRepla
     const abort = new AbortController()
     pending.current = abort
     try {
-      const { data } = await client.post('/admin/expense-from-sentence', { groupId, sentence, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
+      const { data } = await client.post('/admin/expense-from-sentence', { groupId, sentence, currencyIso, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
       onResult(data)
     } catch (err) {
       if (err?.code === 'ERR_CANCELED') return

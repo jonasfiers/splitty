@@ -70,9 +70,24 @@ const SENTENCE_RESULT = {
   flags: [{ field: 'categoryId', message: 'No category called Transport' }],
 }
 
+// Two more, in a row, as the API answers them: amounts are in the currency
+// the sentence names, else in the one the app sends (the form's).
+const sentenceAnswer = body => {
+  if (/yen/.test(body.sentence)) {
+    return { prefill: { description: 'Ramen', amount: 3000, currencyIso: 'JPY' }, filled: ['description', 'amount', 'currencyIso'], flags: [] }
+  }
+  if (/coffee/.test(body.sentence)) {
+    const iso = body.currencyIso
+    return iso === 'JPY' // 12,50 cannot be yen
+      ? { prefill: { currencyIso: iso }, filled: [], flags: [{ field: 'amount', message: 'Amount left empty: 12.5 JPY, it has more than 0 decimals' }] }
+      : { prefill: { amount: 1250, currencyIso: iso }, filled: ['amount'], flags: [] }
+  }
+  return SENTENCE_RESULT
+}
+
 // POST path → body (other writes answer { success: true }).
 const POSTS = [
-  [/^\/admin\/expense-from-sentence$/, () => SENTENCE_RESULT],
+  [/^\/admin\/expense-from-sentence$/, (m, body) => sentenceAnswer(body)],
 ]
 
 // GET path → body. Anything else answers {} (logged, so a test can show it).
@@ -94,7 +109,7 @@ const ROUTES = [
   [/^\/dash\/(recent-spend|friends)/, () => ({})],
   [/^\/expenses\/e1\/history$/, () => ({ history: [] })],
   [/^\/expenses\/e1$/, () => ({ expense, shares, members })],
-  [/^\/currencies/, () => ({ currencies: [{ iso: 'EUR', name: 'Euro', symbol: '€' }, { iso: 'TWD', name: 'New Taiwan dollar', symbol: 'NT$' }] })],
+  [/^\/currencies/, () => ({ currencies: [{ iso: 'EUR', name: 'Euro', symbol: '€' }, { iso: 'TWD', name: 'New Taiwan dollar', symbol: 'NT$' }, { iso: 'JPY', name: 'Japanese yen', symbol: '¥' }] })],
   [/^\/categories\/trip-kinds/, () => ({ kinds: [] })],
   [/^\/categories/, () => ({ categories: [] })],
   // The trip kept offline, with its files and their previews (utils/offlineTrips.js, offlineDocs.js).
@@ -144,7 +159,10 @@ export function startServer({ root, port = 5190 }) {
         if (req.method !== 'GET') {
           posts.push(`${req.method} ${api}`)
           if (/multipart/.test(req.headers['content-type'] || '')) uploads.push({ path: api, body: Buffer.concat(chunks) })
-          for (const [re, fn] of POSTS) { const m = api.match(re); if (m) return json(fn(m)) }
+          for (const [re, fn] of POSTS) {
+            const m = api.match(re)
+            if (m) { let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString()) } catch { /* not JSON */ } return json(fn(m, body)) }
+          }
           return json({ success: true })
         }
         for (const [re, fn] of ROUTES) { const m = api.match(re); if (m) return json(fn(m)) }

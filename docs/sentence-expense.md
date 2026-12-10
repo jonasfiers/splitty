@@ -1,13 +1,15 @@
 # Expense from a sentence (admins, 2026-12-10)
 
 An admin types or dictates one sentence on **New expense** ("Bram paid 18,50 for the taxi, split with me"); the home
-model reads it and the form on screen is filled in (only the fields the sentence states; the rest, e.g. a trip item's
-details or what was typed, stays), with the filled fields marked "from sentence" and anything it could
+model reads it and the form on screen is filled in: only the fields the sentence states. A field only an earlier
+sentence filled goes back to how it was before the first sentence; what the user typed or changed by hand stays; a
+description from a trip item or typed by the user is never replaced. Filled fields are marked "from sentence" and anything it could
 not place listed at the top. The user checks and saves as usual: the model never saves anything.
 
 ## How it works
-- `POST /admin/expense-from-sentence` `{ groupId, sentence, today }` (`today`: the device's date, used when within a
-  day of the server's UTC date) (routes/admin.js): admins only, only while `LLM_URL` is
+- `POST /admin/expense-from-sentence` `{ groupId, sentence, today, currencyIso }` (`today`: the device's date, used
+  when within a day of the server's UTC date; `currencyIso`: the form's currency, what an amount without a currency is
+  in, if enabled, else the group's; the answer's `prefill.currencyIso` is always the currency of its amounts) (routes/admin.js): admins only, only while `LLM_URL` is
   set (`GET /admin/me` answers `sentenceExpense: true|false`, the app shows the row from that). Sentence 3–300
   characters; the caller must be in the group. 10 calls a minute per admin; one call at a time to the model across
   Splitty (a second one gets 429 "busy", not a queue).
@@ -18,9 +20,11 @@ not place listed at the top. The user checks and saves as usual: the model never
   currencies and the sentence; no ids or emails) and the mapping of the answer: names to members, using only the words
   of the model's name that the sentence itself contains ("Anna Test" from the member list counts as the "Anna" typed; a
   name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
-  start; two matches or none = a flag, never a guess; amounts to minor units (a number that is not written in
-  the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; several dollars → the group's,
-  else USD, else a flag), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
+  start; two matches or none = a flag, never a guess; "for everyone" / "all of us" / "iedereen" in the sentence =
+  every member, whatever names the model lists; amounts to minor units (a number that is not written in
+  the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; a word several currencies
+  share ("$", "dollars", "pesos") is only the form's or the group's currency when that is one, else a flag, never
+  another dollar; "US$", "NT$", "USD" that one if enabled), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
   ahead (today's date is never marked, it is the form's default); the speaker's own exact full name
   counts as "me" (the model sometimes writes it for "me") when the sentence speaks in the first person, unless another
   member has the same full name, weights (nights) split by largest remainder. Amount splits are not rescaled.

@@ -96,6 +96,8 @@ async function sentenceContext(req, res, next) {
             meId: req.user.id,
             members: g.members.map(m => ({ id: m.id, name: m.name })),
             groupIso: g.iso,
+            // The form's currency (what an amount without one is in), if enabled.
+            defaultIso: currencies.some(c => c.iso === req.body?.currencyIso) ? req.body.currencyIso : g.iso,
             // Codes only: sentenceExpense.js names them (symbol, English name) with Intl.
             currencies: currencies.map(c => ({ iso: c.iso })),
             // Expenses go in a leaf category: no parents in the list.

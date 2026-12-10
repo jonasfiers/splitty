@@ -187,10 +187,16 @@ test('currencies by symbol or name, though the database holds only codes; only w
     assert.match(fake.requests[0].body.messages[1].content, /Currencies: .*EUR \(€, Euro\)/);
     assert.match(fake.requests[0].body.messages[1].content, /USD \(\$, US Dollar\)/);
 
-    fake.reply = { answer: { ...NONE, amount: 30, currency: 'dollars' } };
-    const usd = await dana.api.post(URL_PATH, { groupId: g, sentence: '30 dollars for gas' });
+    fake.reply = { answer: { ...NONE, amount: 30, currency: 'US$' } };
+    const usd = await dana.api.post(URL_PATH, { groupId: g, sentence: 'US$30 for gas' });
     assert.equal(usd.body.prefill.currencyIso, 'USD');
     assert.equal(usd.body.prefill.amount, 3000);
+
+    // "$" alone in a euro group: not some other dollar.
+    fake.reply = { answer: { ...NONE, amount: 30, currency: '$' } };
+    const plain = await dana.api.post(URL_PATH, { groupId: g, sentence: '$30 for gas' });
+    assert.equal(plain.body.prefill.currencyIso, 'EUR');
+    assert.ok(plain.body.flags.some(f => f.message === 'Which dollar? Not set: $'));
 
     fake.reply = { answer: { ...NONE, amount: 9, currency: 'EUR' } };
     const unsaid = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9' });
@@ -212,4 +218,36 @@ test('today: the device\'s date when within a day of the server\'s', async () =>
     assert.equal(todayIn(), own);
     await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9' });
     assert.equal(todayIn(), own);
+});
+
+test('an amount without a currency is in the form\'s currency (sent by the app), and says so', async () => {
+    const dana = await createUser('Dora');
+    await makeAdmin(dana);
+    const g = await createGroup([dana, bram]); // a euro group
+    fake.reply = { answer: { ...NONE, amount: 3000, currency: 'yen' } };
+    const yen = await dana.api.post(URL_PATH, { groupId: g, sentence: 'I paid 3000 yen for ramen', currencyIso: 'EUR' });
+    assert.deepEqual([yen.body.prefill.currencyIso, yen.body.prefill.amount], ['JPY', 3000]);
+
+    // Then one without a currency, the app sending the euros it goes back to: cents.
+    fake.reply = { answer: { ...NONE, amount: 12.5 } };
+    const eur = await dana.api.post(URL_PATH, { groupId: g, sentence: 'I paid 12,50 for coffee', currencyIso: 'EUR' });
+    assert.deepEqual([eur.body.prefill.currencyIso, eur.body.prefill.amount], ['EUR', 1250]);
+    assert.ok(!eur.body.filled.includes('currencyIso'));
+
+    // The form set to yen by hand: whole yen.
+    fake.reply = { answer: { ...NONE, amount: 1250 } };
+    const handJpy = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Coffee 1250 with Bram', currencyIso: 'JPY' });
+    assert.deepEqual([handJpy.body.prefill.currencyIso, handJpy.body.prefill.amount], ['JPY', 1250]);
+    // 12,50 on a yen form cannot be: nothing usable, said why.
+    fake.reply = { answer: { ...NONE, amount: 12.5 } };
+    const bad = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Coffee 12,50', currencyIso: 'JPY' });
+    assert.equal(bad.status, 422);
+    assert.match(bad.body.flags[0].message, /more than 0 decimals/);
+
+    // A currency that is not enabled, or none: the group's.
+    fake.reply = { answer: { ...NONE, amount: 12.5 } };
+    for (const currencyIso of ['XYZ', undefined, 42]) {
+        const r = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Coffee 12,50', currencyIso });
+        assert.deepEqual([r.body.prefill.currencyIso, r.body.prefill.amount], ['EUR', 1250], String(currencyIso));
+    }
 });
