@@ -17,6 +17,8 @@ import { Avatar } from '../components/Avatar.jsx'
 import DatePicker from '../components/DatePicker/DatePicker.jsx'
 import { getOnce } from '../utils/cache.js'
 import { PickedReceipts, uploadReceipt, uploadError } from '../components/Receipts/Receipts.jsx'
+import SentenceSheet from '../components/SentenceSheet/SentenceSheet.jsx'
+import Icon from '../components/Icon/Icon.jsx'
 
 function recalculate(shares, total, payerId) {
   const included = shares.filter(s => s.included)
@@ -42,22 +44,25 @@ function isEqualSplit(shares) {
   return Math.max(...amounts) - Math.min(...amounts) <= 1
 }
 
+const today = () => new Date().toISOString().slice(0, 10)
+
 export default function ExpenseFormPage() {
   const { id, groupId } = useParams()
-  const { currentUser } = useAuth()
+  const { currentUser, sentenceExpense } = useAuth()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   // Set when the form is opened from a trip item: the expense starts from the
   // item's details and is linked back to it once saved.
   const { tripItem, prefill } = useLocation().state ?? {}
 
+  // A new expense starts from a prefill once the lists are loaded (applyPrefill).
   const [form, setForm] = useState({
     groupId: groupId || '',
-    description: (!isEdit && prefill?.description) || '',
-    categoryId: (!isEdit && prefill?.categoryId) || '',
-    amount: (!isEdit && prefill?.amount) || '',
+    description: '',
+    categoryId: '',
+    amount: '',
     currencyIso: '',
-    date: (!isEdit && prefill?.date) || new Date().toISOString().slice(0, 10),
+    date: today(),
     paidByUserId: '',
   })
   const [shares, setShares] = useState([])
@@ -75,6 +80,53 @@ export default function ExpenseFormPage() {
   // The amount an edited expense was loaded with: filling it in is not a
   // change by the user and must not re-split the loaded shares.
   const loaded = useRef(null)
+  // Expense from a sentence (admins): the sheet, its text, the fields it
+  // filled in (marked "from sentence" until the user changes them) and what
+  // it could not fill in.
+  const [sentenceOpen, setSentenceOpen] = useState(false)
+  const [sentence, setSentence] = useState('')
+  const [marked, setMarked] = useState(() => new Set())
+  const [flags, setFlags] = useState([])
+  const unmark = field => setMarked(m => {
+    if (!m.has(field)) return m
+    const next = new Set(m)
+    next.delete(field)
+    return next
+  })
+  const note = field => (marked.has(field) ? 'from sentence' : undefined)
+
+  // A new expense's form from a prefill: a trip item's details (location
+  // state) or a sentence's answer. Everything not in it goes back to how a
+  // new expense starts (today, paid by me, everyone sharing equally), so a
+  // second sentence replaces the first. prefill.shares: [{ userId, included,
+  // amount? }]; split 'amounts' keeps their amounts, otherwise the included
+  // ones split the total equally.
+  const applyPrefill = (p, { usrs, cats, curs, grps }) => {
+    // A trip entry's category may be a parent (Admin → Trip categories
+    // allows "Transport"); an expense goes in a leaf, so then start empty.
+    const categoryId = p.categoryId && !cats.some(c => c.parentId === p.categoryId) ? p.categoryId : ''
+    const amount = p.amount || ''
+    const payer = p.paidByUserId || currentUser?.id || ''
+    setForm(f => ({
+      ...f,
+      description: p.description || '',
+      categoryId,
+      amount,
+      currencyIso: p.currencyIso || grps.find(g => g.id === groupId)?.iso || curs[0]?.iso || '',
+      date: p.date || today(),
+      paidByUserId: payer,
+    }))
+    const given = p.shares ? new Map(p.shares.map(s => [s.userId, s])) : null
+    const next = usrs.map(u => {
+      const s = given?.get(u.id)
+      return s ? { userId: u.id, included: Boolean(s.included), amount: s.amount ?? 0 } : { userId: u.id, amount: 0, included: !given }
+    })
+    // Split here: the effect below only re-splits when the amount changes.
+    // Amounts per person stay as given, even if they look equal: the effect
+    // must not re-split them when it sees the new amount (as for a loaded edit).
+    loaded.current = p.split === 'amounts' ? { amount } : null
+    setShares(p.split === 'amounts' ? next : recalculate(next, Number(amount) || 0, payer))
+  }
 
   useEffect(() => {
     const fetches = [
@@ -94,12 +146,6 @@ export default function ExpenseFormPage() {
       const curs = results[idx++].data.currencies || []
       const grps = results[idx++].data.groups || []
       const usrs = groupId ? (results[idx++].data.members || []) : []
-      const groupIso = grps.find(g => g.id === groupId)?.iso
-      // A trip entry's category may be a parent (Admin → Trip categories
-      // allows "Transport"); an expense goes in a leaf, so then start empty.
-      if (!isEdit && prefill?.categoryId && cats.some(c => c.parentId === prefill.categoryId)) {
-        setForm(f => (f.categoryId === prefill.categoryId ? { ...f, categoryId: '' } : f))
-      }
       const expData = isEdit ? results[idx++]?.data : null
       const sharesData = isEdit ? results[idx]?.data : null
 
@@ -121,24 +167,15 @@ export default function ExpenseFormPage() {
           paidByUserId: e.paidByUserId || '',
         }))
       } else {
-        setForm(f => ({
-          ...f,
-          currencyIso: prefill?.currencyIso || groupIso || curs[0]?.iso || '',
-          paidByUserId: currentUser?.id || '',
-        }))
+        applyPrefill(isEdit ? {} : (prefill ?? {}), { usrs, cats, curs, grps })
       }
 
-      if (isEdit && sharesData?.shares?.length) {
-        const shareMap = new Map(sharesData.shares.map(s => [s.userId, s]))
+      if (isEdit) {
+        const shareMap = new Map((sharesData?.shares ?? []).map(s => [s.userId, s]))
         setShares(usrs.map(u => shareMap.has(u.id)
           ? { userId: u.id, amount: shareMap.get(u.id).amount, included: true }
-          : { userId: u.id, amount: 0, included: false }
+          : { userId: u.id, amount: 0, included: !shareMap.size }
         ))
-      } else {
-        const initial = usrs.map(u => ({ userId: u.id, amount: 0, included: true }))
-        // Split a prefilled amount here: the effect below only re-splits when
-        // the amount or the payer changes, and neither does after this.
-        setShares(recalculate(initial, Number(prefill?.amount) || 0, currentUser?.id || ''))
       }
     }).finally(() => setLoading(false))
   }, [id, groupId, isEdit])
@@ -160,7 +197,16 @@ export default function ExpenseFormPage() {
     setShares(prev => (isEqualSplit(prev) ? recalculate(prev, form.amount, form.paidByUserId) : prev))
   }, [form.amount])
 
+  const fillFromSentence = ({ prefill: p, filled, flags: left }) => {
+    applyPrefill(p, { usrs: users, cats: categories, curs: currencies, grps: groups })
+    setMarked(new Set(filled))
+    setFlags(left)
+    setError('')
+    setSentenceOpen(false)
+  }
+
   const toggleMember = i => {
+    unmark('shares')
     setShares(prev => {
       const updated = prev.map((s, j) => j === i ? { ...s, included: !s.included } : s)
       return recalculate(updated, form.amount, form.paidByUserId)
@@ -168,6 +214,7 @@ export default function ExpenseFormPage() {
   }
 
   const splitEqually = () => {
+    unmark('shares')
     setShares(prev => recalculate(prev, form.amount, form.paidByUserId))
   }
 
@@ -261,15 +308,27 @@ export default function ExpenseFormPage() {
       <div className="card form-card-wide">
         <form id="expense-form" onSubmit={handleSubmit}>
           {error && <p className="error">{error}</p>}
+          {sentenceExpense && !isEdit && groupId && (
+            <button type="button" className="sentence-entry" onClick={() => setSentenceOpen(true)}>
+              <Icon name="sparkles" />
+              <span>Type it as a sentence</span>
+            </button>
+          )}
+          {flags.length > 0 && (
+            <ul className="sentence-flags" aria-label="Not filled in from the sentence">
+              {flags.map((f, i) => <li key={i}>{f.message}</li>)}
+            </ul>
+          )}
           {/* The expense | how it is split: side by side when the form is wide enough. */}
           <FormColumns>
             <FormColumn>
               <div className="form-row form-row-compact expense-amount">
-                <Field label="Currency">
+                <Field label="Currency" note={note('currencyIso')}>
                   <Picker
                     title="Currency"
                     value={form.currencyIso}
                     onChange={newIso => {
+                      unmark('currencyIso')
                       const newDec = currencies.find(c => c.iso === newIso)?.amountOfDecimals ?? 2
                       setForm(f => ({
                         ...f,
@@ -281,21 +340,24 @@ export default function ExpenseFormPage() {
                     required
                   />
                 </Field>
-                <Field label="Amount">
+                <Field label="Amount" note={note('amount')}>
                   <CurrencyInput
                     iso={form.currencyIso}
                     value={form.amount}
-                    onChange={val => setForm(f => ({ ...f, amount: val }))}
+                    onChange={(val, source) => {
+                      if (source === 'event') unmark('amount')
+                      setForm(f => ({ ...f, amount: val }))
+                    }}
                     autoFocus={!isEdit}
                     required
                   />
                 </Field>
               </div>
 
-              <Field label="Description">
+              <Field label="Description" note={note('description')}>
                 <input
                   value={form.description}
-                  onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                  onChange={e => { unmark('description'); setForm(f => ({ ...f, description: e.target.value })) }}
                   placeholder="What was this for?"
                   // "Done", not "Next": a phone's Next only goes to the next typing
                   // field, so it skipped the pickers below (category, date) and
@@ -309,27 +371,27 @@ export default function ExpenseFormPage() {
                 />
               </Field>
 
-              <Field label="Category">
+              <Field label="Category" note={note('categoryId')}>
                 <CategoryPicker
                   value={form.categoryId || null}
-                  onChange={id => setForm(f => ({ ...f, categoryId: id ?? '' }))}
+                  onChange={id => { unmark('categoryId'); setForm(f => ({ ...f, categoryId: id ?? '' })) }}
                   categories={categories}
                 />
               </Field>
               <div className="form-row">
-                <Field label="Date">
+                <Field label="Date" note={note('date')}>
                   <DatePicker
                     value={form.date}
-                    onChange={d => setForm(f => ({ ...f, date: d }))}
+                    onChange={d => { unmark('date'); setForm(f => ({ ...f, date: d })) }}
                     shortcuts={['today', 'yesterday']}
                     required
                   />
                 </Field>
-                <Field label="Paid by">
+                <Field label="Paid by" note={note('paidByUserId')}>
                   <Picker
                     title="Paid by"
                     value={form.paidByUserId}
-                    onChange={v => setForm(f => ({ ...f, paidByUserId: v }))}
+                    onChange={v => { unmark('paidByUserId'); setForm(f => ({ ...f, paidByUserId: v })) }}
                     options={users.map(u => ({ value: u.id, label: u.id === currentUser?.id ? 'Me' : u.name, icon: <Avatar name={u.name} size={28} colorIndex={u.avatarColor} /> }))}
                     required
                   />
@@ -356,7 +418,7 @@ export default function ExpenseFormPage() {
 
             {shares.length > 0 && (
               <FormColumn>
-              <Field label="Split" group className="expense-form-split" aside={<button type="button" className="btn btn-ghost btn-sm" onClick={splitEqually}>Split equally</button>}>
+              <Field label="Split" note={note('shares')} group className="expense-form-split" aside={<button type="button" className="btn btn-ghost btn-sm" onClick={splitEqually}>Split equally</button>}>
                 {shares.map((s, i) => {
                   const user = users.find(u => u.id === s.userId)
                   return (
@@ -375,7 +437,10 @@ export default function ExpenseFormPage() {
                         <CurrencyInput
                             iso={form.currencyIso}
                             value={s.amount}
-                            onChange={val => setShares(prev => prev.map((x, j) => j === i ? { ...x, amount: val } : x))}
+                            onChange={(val, source) => {
+                              if (source === 'event') unmark('shares')
+                              setShares(prev => prev.map((x, j) => j === i ? { ...x, amount: val } : x))
+                            }}
                             aria-label={`${user?.name ?? 'Their'} share`}
                             required={s.included}
                         />
@@ -407,6 +472,17 @@ export default function ExpenseFormPage() {
           </div>}
         </form>
       </div>
+
+      {sentenceOpen && (
+        <SentenceSheet
+          groupId={groupId}
+          sentence={sentence}
+          onSentence={setSentence}
+          willReplace={Boolean(form.description || Number(form.amount) || form.categoryId)}
+          onResult={fillFromSentence}
+          onClose={() => setSentenceOpen(false)}
+        />
+      )}
     </>
   )
 }

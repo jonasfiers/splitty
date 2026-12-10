@@ -3290,6 +3290,26 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .card.cat-edit-card { padding: 16px; }
 /* Expense form */
 .expense-form-for { font-size: var(--fs-md); color: var(--text-3); margin: -8px 0 12px; }
+/* Expense from a sentence (admins): the row that opens the sheet, what the
+   sentence could not fill in, and the "from sentence" marker on a label. */
+.sentence-entry {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 16px; padding: 10px 12px;
+  border: 1px dashed var(--border-strong); border-radius: var(--r-md); background: transparent;
+  color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; text-align: left; cursor: pointer;
+}
+.sentence-entry:hover { background: var(--accent-light); }
+.sentence-flags {
+  margin: 0 0 16px; padding: 8px 12px 8px 28px; border-radius: var(--r-md); background: var(--surface-2);
+  font-size: var(--fs-sm); color: var(--text-2);
+}
+.sentence-flags li + li { margin-top: 2px; }
+.sentence-problem p { margin: 0; }
+.sentence-problem ul { margin: 6px 0 0; padding-left: 18px; }
+.field-note {
+  font-weight: 500; font-size: var(--fs-xs); color: var(--accent-text); background: var(--accent-light);
+  border-radius: 999px; padding: 1px 7px; text-transform: none; letter-spacing: 0; white-space: nowrap;
+}
+.sentence-sheet textarea { resize: vertical; }
 .share-row { align-items: center; margin-bottom: .4rem; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 10rem); }
 /* .form-group label would make it a block (no gap, no centring) */
 .form-group label.share-who { min-width: 0; margin-bottom: 0; display: flex; align-items: center; gap: .5rem; cursor: pointer; }

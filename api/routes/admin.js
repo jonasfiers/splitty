@@ -1,6 +1,9 @@
 const router = require('express').Router();
-const { userServiceNeo4j } = require('../crudService');
+const { userServiceNeo4j, groupServiceNeo4j, categoryServiceNeo4j, currencyServiceNeo4j } = require('../crudService');
 const requireAdmin = require('../middleware/requireAdmin');
+const { sentenceLimiter } = require('../middleware/rateLimiter');
+const { chatJson, LlmError } = require('../llmService');
+const sentenceExpense = require('../sentenceExpense');
 
 // Mounted behind the auth middleware. Admin-only routes use middleware/requireAdmin.
 
@@ -10,7 +13,8 @@ const requireAdmin = require('../middleware/requireAdmin');
 router.get('/me', async (req, res) => {
     try {
         const role = await userServiceNeo4j.getRole(req.user.id);
-        res.json({ isAdmin: role === 'admin' });
+        const isAdmin = role === 'admin';
+        res.json({ isAdmin, sentenceExpense: isAdmin && sentenceOn() });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to read role' });
@@ -58,5 +62,85 @@ router.delete('/admins/:id', requireAdmin, async (req, res) => {
         res.status(500).json({ error: 'Failed to revoke the admin role' });
     }
 });
+
+// EXPENSE FROM A SENTENCE (2026-12-10) — admins only, and only while
+// LLM_URL is set. The home model reads the sentence (llmService.js);
+// sentenceExpense.js maps its answer onto the expense form, which the user
+// checks and saves as usual: nothing is saved here. One log line per model
+// call, never the sentence, the prompt or the answer.
+const sentenceOn = () => Boolean(process.env.LLM_URL);
+const SENTENCE_ERRORS = {
+    unavailable: [503, 'The assistant isn\'t available right now. Fill in the form yourself.'],
+    timeout: [504, 'The assistant took too long. Fill in the form yourself, or try again.'],
+    busy: [429, 'The assistant is busy, try again in a moment.'],
+    unreadable: [422, 'The assistant couldn\'t make an expense of that. Try saying it differently, or fill in the form yourself.'],
+};
+
+// The sentence checked and the group's context loaded (res.locals.ctx),
+// before the rate limit: a request that never reaches the model does not count.
+async function sentenceContext(req, res, next) {
+    const groupId = typeof req.body?.groupId === 'string' ? req.body.groupId : '';
+    const { sentence, error } = sentenceExpense.cleanSentence(req.body?.sentence);
+    if (error) return res.status(400).json({ error });
+    if (!groupId) return res.status(400).json({ error: 'Pick a group first.' });
+    try {
+        const group = await groupServiceNeo4j.getGroupById(groupId, req.user.id);
+        if (!group.success) return res.status(404).json({ error: 'Group not found' });
+        const [{ categories }, { currencies }] = await Promise.all([
+            categoryServiceNeo4j.getAllCategories(groupId),
+            currencyServiceNeo4j.getAllCurrencies(),
+        ]);
+        const g = group.groups[0];
+        res.locals.ctx = {
+            today: new Date().toLocaleDateString('en-CA'), // the server's own day, as YYYY-MM-DD
+            meId: req.user.id,
+            members: g.members.map(m => ({ id: m.id, name: m.name })),
+            groupIso: g.iso,
+            currencies: currencies.map(c => ({ iso: c.iso, symbol: c.symbol, label: c.label })),
+            // Expenses go in a leaf category: no parents in the list.
+            categories: categories.filter(c => !categories.some(x => x.parentId === c.id)).map(c => ({ id: c.id, name: c.name })),
+            sentence,
+        };
+        next();
+    } catch (err) {
+        console.error('[sentence] context:', err.message);
+        res.status(500).json({ error: 'Failed to read the sentence' });
+    }
+}
+
+router.post('/expense-from-sentence', requireAdmin,
+    (req, res, next) => (sentenceOn() ? next() : res.status(404).json({ error: 'Not available' })),
+    sentenceContext,
+    sentenceLimiter,
+    async (req, res) => {
+        const { ctx } = res.locals;
+        const started = Date.now();
+        let outcome = 'ok', flags = 0;
+        try {
+            const [system, user] = sentenceExpense.buildMessages(ctx);
+            const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || undefined;
+            const raw = await chatJson({ system: system.content, user: user.content, schema: sentenceExpense.SCHEMA, timeoutMs });
+            const result = sentenceExpense.mapResult(raw, ctx);
+            if (!result) throw new LlmError('unreadable');
+            flags = result.flags.length;
+            if (result.filled.length === 0) {
+                outcome = 'unreadable';
+                const [status, message] = SENTENCE_ERRORS.unreadable;
+                return res.status(status).json({ error: 'unreadable', message, flags: result.flags });
+            }
+            res.json(result);
+        } catch (err) {
+            if (!(err instanceof LlmError)) {
+                outcome = 'error';
+                console.error('[sentence] failed:', err.name);
+                return res.status(500).json({ error: 'Failed to read the sentence' });
+            }
+            outcome = err.code;
+            const [status, message] = SENTENCE_ERRORS[err.code] ?? SENTENCE_ERRORS.unavailable;
+            res.status(status).json({ error: err.code, message });
+        } finally {
+            console.log(`[sentence] user=${req.user.id} ms=${Date.now() - started} outcome=${outcome} flags=${flags}`);
+        }
+    });
 
 module.exports = router;

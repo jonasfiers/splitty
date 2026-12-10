@@ -20,9 +20,11 @@ function CurrencyInput({ iso = 'EUR', value, onChange, required, autoFocus, id, 
             className='currency-input'
             prefix={symbol ? `${symbol} ` : ''}
             value={value / 10 ** decimals}
-            onValueChange={({ floatValue }) => {
+            // The second argument says who changed it: 'event' for the user,
+            // 'prop' when the value was set from outside (a prefill).
+            onValueChange={({ floatValue }, { source }) => {
                 validate(floatValue)
-                onChange(Math.round((floatValue ?? 0) * 10 ** decimals))
+                onChange(Math.round((floatValue ?? 0) * 10 ** decimals), source)
             }}
             decimalScale={decimals}
             fixedDecimalScale

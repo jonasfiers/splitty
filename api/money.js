@@ -5,6 +5,11 @@
 // app's utils/currency.js; keep the two in step.
 const WHOLE_IN_PRACTICE = new Set(['AMD', 'CRC', 'CZK', 'GYD', 'MNT', 'MUR', 'NOK', 'PKR', 'RSD', 'SEK', 'TWD', 'TZS', 'UZS']);
 
+// How many decimals an amount in `iso` has in Splitty's minor units (EUR 2,
+// JPY 0, TWD 2): what the web app's CurrencyInput uses too.
+const getDecimals = iso =>
+    new Intl.NumberFormat('en', { style: 'currency', currency: iso }).resolvedOptions().maximumFractionDigits;
+
 // Intl.NumberFormat options for an amount in `iso`.
 const currencyOptions = iso => ({
     style: 'currency',
@@ -23,4 +28,4 @@ const currencyOptions = iso => ({
 // uses this; same-currency expenses (rate 1) are whole amounts already.
 const shareInGroupCurrency = (o, e) => `round(${o}.amount * coalesce(${e}.rateSnapshot, 1))`;
 
-module.exports = { WHOLE_IN_PRACTICE, currencyOptions, shareInGroupCurrency };
+module.exports = { WHOLE_IN_PRACTICE, currencyOptions, shareInGroupCurrency, getDecimals };

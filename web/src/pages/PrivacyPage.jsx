@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 // Public: linked from the sign-in and register pages and from Profile.
 // Keep it true: when Splitty starts storing something new, sending data to a
 // new service, or keeping something longer, update this page and its date.
-const UPDATED = '3 December 2026'
+const UPDATED = '10 December 2026'
 
 export default function PrivacyPage() {
   const { token } = useAuth()
@@ -65,6 +65,7 @@ export default function PrivacyPage() {
           <li><strong>Photo albums on someone else’s Immich server:</strong> a trip member can also link an album from another Immich server on the internet, for example a friend’s. Splitty’s server then fetches that album’s photos from that server whenever they are shown, also to people following the trip. Your browser never contacts that server, so it does not get your IP address; it sees Splitty’s server’s address, and that the album’s photos are being looked at, but not by whom. Splitty sends it nothing about you or the trip: only the album’s link and which photos it needs. Whoever runs that server decides what it keeps; Splitty has no say in that.</li>
           <li><strong>Follow-my-trip links:</strong> a trip member can make a link that lets anyone follow the trip without signing in. It shows the trip’s title, the first name of whoever made the link, and what happened up to today: entry names, times and places, and the trip’s photos if the link includes them. Where you stay is shown by town only. It never shows booking references, ticket codes, notes, files, documents, amounts, other members or days still to come. Members see the trip’s links, how often each was opened (counted once a day per visitor, without storing anything about who) and can remove them; a link also stops working 30 days after the trip ends.</li>
           <li><strong>Directions:</strong> if you tap “Navigate here”, your device opens Apple Maps, your map app, or OpenStreetMap with that place.</li>
+          <li><strong>Typing an expense as a sentence</strong> (being tried out by admins): the sentence you type, with the names of the group’s members and its categories and currencies, is read by a language model that runs on Jonas’s own computer at home. It is not sent to any outside service. It is used only to fill in the expense form for you to check; the sentence and the model’s answer are not stored or logged.</li>
         </ul>
         <p>Splitty does not sell or share your data with anyone else.</p>
         <p>
@@ -86,7 +87,7 @@ export default function PrivacyPage() {
 
         <h2>Where it is kept</h2>
         <p>
-          On Jonas’s own server in Belgium, with backups on a disk in the same place. Only the services named
+          On Jonas’s own computers at home in Belgium, with backups on a disk in the same place. Only the services named
           above receive anything, and only what is described there. Jonas also runs a test copy of Splitty, which
           only he can reach, on a copy of the same data; deleting your account deletes it there too, within an hour.
         </p>

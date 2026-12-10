@@ -169,6 +169,49 @@ try {
   expect(pdfPreview?.h > pdfPreview?.w && pdfPreview.dark > 50, `a picked PDF shows its first page (${JSON.stringify(pdfPreview)})`)
   takeErrors()
 
+  console.log('Expense from a sentence (admins)')
+  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
+  expect(!(await evaluate(`!!document.querySelector('.sentence-entry')`)), 'not offered to someone who is not an admin')
+  server.setAdmin(true)
+  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
+  expect(await evaluate(`(() => { const b = document.querySelector('.sentence-entry'); b?.click(); return !!b })()`), 'an admin gets "Type it as a sentence" on a new expense')
+  await sleep(400)
+  await evaluate(`(() => {
+    const t = document.querySelector('.sentence-sheet textarea')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Robin paid 18,50 for the taxi, split with me')
+    t.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(100)
+  await evaluate(`[...document.querySelectorAll('.sentence-sheet button')].find(b => b.textContent === 'Fill in')?.click()`)
+  for (let i = 0; i < 20 && await evaluate(`!!document.querySelector('.sheet-overlay')`); i++) await sleep(150)
+  await sleep(300); await screenshot('sentence-filled')
+  const filled = await evaluate(`(() => {
+    const group = label => [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label, .field-label')?.textContent.startsWith(label))
+    return {
+      sheet: !!document.querySelector('.sheet-overlay'),
+      amount: group('Amount')?.querySelector('input')?.value,
+      description: group('Description')?.querySelector('input')?.value,
+      payer: group('Paid by')?.textContent,
+      marked: [...document.querySelectorAll('#expense-form .field-note')].length,
+      flags: document.querySelector('.sentence-flags')?.textContent,
+      shares: [...document.querySelectorAll('.share-row input:not([type=checkbox])')].map(i => i.value),
+    }
+  })()`)
+  expect(!filled.sheet && filled.amount === '€ 18.50' && filled.description === 'Taxi' && /Robin/.test(filled.payer), `the form is filled in: amount, description, payer (${JSON.stringify(filled)})`)
+  expect(filled.marked === 4 && filled.flags === 'No category called Transport', 'the filled fields are marked and what it could not place is listed')
+  expect(filled.shares.join('|') === '€ 9.25|€ 9.25', `split equally between the two (${filled.shares.join('|')})`)
+  expect(server.posts.includes('POST /admin/expense-from-sentence'), 'the sentence went to the API')
+  await evaluate(`(() => {
+    const input = [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label')?.textContent.startsWith('Description')).querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Taxi home')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(100)
+  expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-note')].length`) === 3, 'changing a field takes its marker away')
+  server.setAdmin(false)
+  const sentenceErrs = takeErrors()
+  expect(sentenceErrs.length === 0, `no errors${sentenceErrs.length ? ` — ${sentenceErrs.join(' | ')}` : ''}`)
+
   console.log('Files on a trip item and the trip documents')
   await navigate(`${server.url}/trips/t1/items/i1`); await settle()
   for (let i = 0; i < 30 && !server.uploads.some(u => u.path === '/trips/files/a2/thumb'); i++) await sleep(200)

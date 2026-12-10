@@ -4,7 +4,7 @@ const neo4j = require('neo4j-driver');
 const driver = require('./neo4j');
 const pushService = require('./pushService');
 const rateService = require('./rateService');
-const { currencyOptions, shareInGroupCurrency: share } = require('./money');
+const { currencyOptions, shareInGroupCurrency: share, getDecimals } = require('./money');
 
 // A category's colour is its top-level category's (subcategories share it).
 // Cypher for the colour of category variable `v` (null-safe).
@@ -12,9 +12,6 @@ const rootColour = v => `head([(${v})-[:CHILD_OF*0..]->(cr:Category) WHERE NOT (
 // The palette keys the web app knows (web/src/utils/categoryColours.js).
 const CATEGORY_COLOURS = ['amber', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'slate']
 const colourOrNull = c => (CATEGORY_COLOURS.includes(c) ? c : null)
-
-const getDecimals = iso =>
-    new Intl.NumberFormat('en', { style: 'currency', currency: iso }).resolvedOptions().maximumFractionDigits;
 
 const formatAmount = (amount, iso) => {
     const decimals = getDecimals(iso)
