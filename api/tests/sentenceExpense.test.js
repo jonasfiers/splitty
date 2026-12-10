@@ -211,3 +211,34 @@ test('the sentence: cleaned, 3 to 300 characters', () => {
     assert.ok(!s.cleanSentence('x'.repeat(300)).error);
     assert.ok(s.cleanSentence(42).error);
 });
+
+test('a name counts only as the sentence wrote it: the model\'s completions and guesses are not used', () => {
+    const members = [...MEMBERS, { id: ANNA2, name: 'Anna Peeters' }];
+    // The model copied the full name from the member list: back to "Anna", two of them.
+    const r = map('Anna paid 20 for pizza', { amount: 20, payer: 'Anna Test', participants: ['Anna Test', 'me'], split: 'equal' }, { members, meId: BRAM });
+    assert.equal(r.prefill.paidByUserId, undefined);
+    assert.equal(r.prefill.shares, undefined);
+    assert.deepEqual(messages(r), ['Paid by left as you: Two members match Anna', 'Two members match Anna', 'Split left as everyone, equally']);
+    // Written in full in the sentence: that one.
+    assert.equal(map('Anna Peeters paid 20', { amount: 20, payer: 'Anna Peeters' }, { members, meId: BRAM }).prefill.paidByUserId, ANNA2);
+    // Accents, case and a possessive do not matter.
+    assert.equal(map('I paid 50 for chloe\'s ticket', { amount: 50, participants: ['Chloé Test'] }).prefill.shares.find(x => x.included).userId, CHLOE);
+    // A pronoun the model turned into a name: not used, said why.
+    const him = map('Bram paid 25, only for me and him', { amount: 25, payer: 'Bram', participants: ['me', 'Bram'] });
+    assert.deepEqual(him.prefill.shares.filter(x => x.included).map(x => x.userId), [BRAM, ANNA]);
+    const guessed = map('I paid 50 for his ticket', { amount: 50, payer: 'me', participants: ['Bram'] });
+    assert.equal(guessed.prefill.shares, undefined);
+    assert.deepEqual(messages(guessed), ['Not named in the sentence: Bram', 'Split left as everyone, equally']);
+    // The speaker needs no name in the sentence.
+    assert.equal(map('Ik betaalde 25 voor pizza', { amount: 25, payer: 'ik' }).prefill.paidByUserId, ANNA);
+    assert.deepEqual(s.groundMention('Anna Test', 'Anna paid'), { text: 'Anna' });
+    assert.deepEqual(s.groundMention('me', 'paid for lunch'), { text: 'me' });
+});
+
+test('today\'s date is the form\'s own start, not marked as from the sentence', () => {
+    const r = map('Chloé paid 9 for parking', { amount: 9, payer: 'Chloé', date: '2026-12-10' });
+    assert.equal(r.prefill.date, undefined);
+    assert.ok(!r.filled.includes('date'));
+    assert.deepEqual(r.flags, []);
+    assert.ok(map('Yesterday 9', { amount: 9, date: '2026-12-09' }).filled.includes('date'));
+});

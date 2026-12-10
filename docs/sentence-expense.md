@@ -13,10 +13,12 @@ not place listed at the top. The user checks and saves as usual: the model never
   `num_ctx`, JSON schema as `format`, temperature 0, 20 s timeout. The model is shared with Home Assistant's voice
   assistant and Klets: any other name, `num_ctx` or `keep_alive` makes Ollama load a second 19 GB copy, which does not fit.
 - `api/sentenceExpense.js`: the prompt (fixed system part first, then the group's member names, leaf categories,
-  currencies and the sentence; no ids or emails) and the mapping of the answer: names to members (full name, first name,
-  unique start; two matches or none = a flag, never a guess), amounts to minor units (a number that is not written in
+  currencies and the sentence; no ids or emails) and the mapping of the answer: names to members, using only the words
+  of the model's name that the sentence itself contains ("Anna Test" from the member list counts as the "Anna" typed; a
+  name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
+  start; two matches or none = a flag, never a guess; amounts to minor units (a number that is not written in
   the sentence is refused), currency by code/symbol/name, category by exact leaf name, dates a year back to a month
-  ahead, weights (nights) split by largest remainder. Amount splits are not rescaled.
+  ahead (today's date is never marked, it is the form's default), weights (nights) split by largest remainder. Amount splits are not rescaled.
 - Errors: 503 model unreachable/5xx, 504 too slow, 429 busy or rate limit, 422 nothing usable. The sheet then says the
   assistant isn't available and the form works as always.
 - Log: one line per call, `[sentence] user=<id> ms=<n> outcome=ok|timeout|unavailable|busy|unreadable flags=<n>`. The
