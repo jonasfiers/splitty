@@ -369,3 +369,26 @@ test('a currency written out in the sentence counts when the model\'s answer is 
     assert.equal(notEnabled.prefill.currencyIso, 'EUR');
     assert.deepEqual(messages(notEnabled), ['Which dollar? Not set: $']);
 });
+
+test('"everyone except …": all but those named, matched from the sentence; unclear is a flag', () => {
+    const inc = r => r.prefill.shares?.filter(x => x.included).map(x => x.userId);
+    const all = { amount: 40, payer: 'Bram', participants: ['Bram', 'Chloé', 'me'], split: 'equal' }; // the model ignored "except"
+    const exceptChloe = map('Bram paid 40 for dinner for everyone except Chloé', all);
+    assert.deepEqual(inc(exceptChloe), [BRAM, ANNA]);
+    assert.deepEqual(exceptChloe.flags, []);
+    assert.deepEqual(inc(map('Bram paid 40 for everyone but me', all)), [BRAM, CHLOE]);
+    assert.deepEqual(inc(map('Bram betaalde 40 voor iedereen behalve mij', all)), [BRAM, CHLOE]);
+    assert.deepEqual(inc(map('Bram betaalde 40 voor iedereen behalve Chloé', all)), [BRAM, ANNA]);
+    assert.deepEqual(inc(map('Bram paid 40 for everyone except for Chloé and me.', all)), [BRAM]);
+    assert.deepEqual(inc(map('Bram paid 40 for everyone except Chloé, we had a great time', all)), [BRAM, ANNA]);
+    // Two Annas: not guessed.
+    const members = [...MEMBERS, { id: ANNA2, name: 'Anna Peeters' }];
+    const twoAnnas = map('Bram paid 40 for everyone except Anna', all, { members, meId: BRAM });
+    assert.equal(twoAnnas.prefill.shares, undefined);
+    assert.deepEqual(messages(twoAnnas), ['Two members match Anna', 'Split left as everyone, equally']);
+    const carl = map('Bram paid 40 for everyone except Carl', all);
+    assert.equal(carl.prefill.shares, undefined);
+    assert.deepEqual(messages(carl), ['Not in this group: Carl', 'Split left as everyone, equally']);
+    // No exclusion word: everyone, as before.
+    assert.deepEqual(inc(map('Bram paid 40 for everyone', all)), [BRAM, CHLOE, ANNA]);
+});

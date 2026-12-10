@@ -21,7 +21,8 @@ not place listed at the top. The user checks and saves as usual: the model never
   of the model's name that the sentence itself contains ("Anna Test" from the member list counts as the "Anna" typed; a
   name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
   start; two matches or none = a flag, never a guess; "for everyone" / "all of us" / "iedereen" in the sentence =
-  every member, whatever names the model lists; amounts to minor units (a number that is not written in
+  every member, whatever names the model lists; "everyone except Chloé" / "but me" / "behalve mij" = all but
+  the names after the word, read from the sentence (one that can't be matched = a flag, split left as everyone); amounts to minor units (a number that is not written in
   the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; a word several currencies
   share ("$", "dollars", "pesos") is only the form's or the group's currency when that is one, else a flag, never
   another dollar; "US$", "NT$", "USD" that one if enabled; a code in capitals or a country's dollar written in the

@@ -428,6 +428,28 @@ const EVERYONE_SAID = /\b(everyone|everybody|all of us|us all|all (two|three|fou
 // miss one (an odd name, a long list).
 const everyone = ctx => EVERYONE_SAID.test(norm(ctx.sentence));
 
+// "Everyone except Chloé", "iedereen behalve mij": who is left out, read
+// from the sentence itself (the model's list is not trusted here either).
+// → null (no exclusion word), { ids } or { flag }. The names after the
+// word, split on commas and "and"/"en"/"or"/"of", each matched like any
+// name; one that cannot be matched (or matches two) is a flag, never a
+// guess. A longer phrase after a matched name ("…, we had fun") ends the list.
+const EXCLUDING = /\b(?:except(?: for)?|but|without|apart from|other than|behalve|zonder|buiten|niet)\s+([^.;:!?]*)/i;
+function excluded(ctx) {
+    const m = EXCLUDING.exec(cleanText(ctx.sentence, 1000));
+    if (!m) return null;
+    const ids = new Set();
+    for (const chunk of m[1].split(/,|\s+(?:and|en|or|of|&)\s+/i)) {
+        const name = chunk.trim().replace(/^(?:for|voor|van)\s+/i, '');
+        if (!name) continue;
+        const r = resolveMention(name, ctx.members, ctx.meId);
+        if (r.userId) { ids.add(r.userId); continue; }
+        if (ids.size && words(name).length > 2) break;
+        return { flag: r.flag };
+    }
+    return ids.size ? { ids } : { flag: 'Not clear who is left out' };
+}
+
 // Who shares and how, onto prefill.shares (every member, in group order).
 // Anyone who cannot be placed leaves the split as the form starts it
 // (everyone, equally), with a flag.
@@ -437,9 +459,14 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
     const parts = (split === 'amounts' || split === 'weights') && Array.isArray(raw.parts)
         ? raw.parts.filter(p => p && typeof p === 'object' && text(p.who))
         : [];
-    // "For everyone": every member, equally, without a flag per name.
+    // "For everyone": every member, equally, without a flag per name;
+    // "everyone except Chloé": all but those named.
     if (!parts.length && everyone(ctx)) {
-        fill('shares', ctx.members.map(m => ({ userId: m.id, included: true })));
+        const out = excluded(ctx);
+        if (out?.flag) { flag('shares', out.flag); flag('shares', 'Split left as everyone, equally'); return; }
+        const left = out?.ids ?? new Set();
+        if (left.size >= ctx.members.length) { flag('shares', 'Everyone is left out: split left as everyone, equally'); return; }
+        fill('shares', ctx.members.map(m => ({ userId: m.id, included: !left.has(m.id) })));
         prefill.split = 'equal';
         return;
     }
@@ -512,5 +539,5 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
 
 module.exports = {
     SCHEMA, SYSTEM, SENTENCE_MAX, cleanText, cleanSentence, buildMessages,
-    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, currencyWritten, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
+    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, currencyWritten, excluded, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
 };
