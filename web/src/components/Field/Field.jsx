@@ -12,8 +12,8 @@ import { Children, cloneElement, isValidElement, useId } from 'react'
 // (custom controls pass `id` on to their input or button).
 //
 // optional:  true for "optional" after the label, or a string of your own
-// note:      a small marker after the label (e.g. "from sentence": filled in
-//            for the user, gone once they change the field)
+// note:      a small pill after the label (.field-mark: "from sentence",
+//            filled in for the user, gone once they change the field)
 // aside:     something at the end of the label row (a link, a button)
 // id:        set it (and the same id on the control) when the control sits
 //            inside a wrapper; the children are then left as they are
@@ -30,7 +30,7 @@ export default function Field({ label, optional, note, hint, aside, group = fals
   const text = <>
     {label}
     {optional && <> <span className="label-optional">{optional === true ? 'optional' : optional}</span></>}
-    {note && <> <span className="field-note">{note}</span></>}
+    {note && <> <span className="field-mark">{note}</span></>}
   </>
   const labelEl = group
     ? <div className="field-label" id={labelId}>{text}</div>

@@ -72,7 +72,7 @@ Fields:
 - amount: the total as written, in major units (18,50 means 18.5; 1.234,50 means 1234.5). null when no total is stated. Never add up, divide or convert amounts.
 - currency: the currency as written ("EUR", "€", "euro", "$", "yen"). null when not stated.
 - payer: who paid, as written, or "me" for the speaker. null when not stated.
-- participants: everyone who shares the cost, as written, with "me" for the speaker. "with X" means the speaker shares too. "for X" without the speaker means only X shares. null when not stated.
+- participants: everyone who shares the cost, as written, with "me" for the speaker. "with X" means the speaker shares too. "for X" without the speaker means only X shares. null when not stated, and null when it is everyone ("for everyone", "all of us", "iedereen").
 - split: "equal" when shared evenly, "amounts" when the sentence gives each person's own amount, "weights" when it gives proportions such as nights or portions. null when not stated.
 - parts: only for "amounts" or "weights": one entry per person, with who (as written, "me" for the speaker) and value (their amount in major units, or their weight such as their number of nights). null otherwise.
 - category: one name from the Categories list, copied exactly, when one clearly fits. null otherwise.
@@ -102,7 +102,7 @@ const weekday = day => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', 
 function buildMessages(ctx) {
     const me = ctx.members.find(m => m.id === ctx.meId);
     const currencies = ctx.currencies
-        .map(c => `${c.iso} (${[c.symbol, c.label ?? c.name].filter(Boolean).map(x => cleanText(x, NAME_MAX)).join(', ')})`)
+        .map(c => { const k = currencyNames(c.iso); return `${c.iso} (${k.symbol}, ${k.name})`; })
         .join('; ');
     const user = [
         `Today: ${ctx.today} (${weekday(ctx.today)})`,
@@ -168,10 +168,14 @@ function groundMention(text, sentence) {
 // exact full name is the speaker, also when the sentence does not hold it.
 // Only theirs, and only while no other member has the same full name, so a
 // completed "Anna Test" for another member is still grounded (and flagged).
+// And only when the sentence speaks in the first person ("I", "we", "ik"):
+// otherwise the speaker is not in it at all.
+const FIRST_PERSON = new Set(['i', 'me', 'my', 'mine', 'myself', 'we', 'us', 'our', 'ik', 'mij', 'mijn', 'mezelf', 'wij', 'ons', 'onze']);
+const firstPerson = sentence => words(norm(sentence)).some(w => FIRST_PERSON.has(w));
 function resolveSaid(text, ctx) {
     const t = norm(text);
     const sameName = ctx.members.filter(m => norm(m.name) === t);
-    if (t && sameName.length === 1 && sameName[0].id === ctx.meId) return { userId: ctx.meId };
+    if (t && sameName.length === 1 && sameName[0].id === ctx.meId && firstPerson(ctx.sentence)) return { userId: ctx.meId };
     const g = groundMention(text, ctx.sentence);
     return g.flag ? g : resolveMention(g.text, ctx.members, ctx.meId);
 }
@@ -219,23 +223,69 @@ function splitByWeights(total, weights) {
     return out;
 }
 
-// A currency as written ("EUR", "€", "euros", "yen") → { iso } or { flag }.
-function resolveCurrency(text, currencies) {
+// What a currency is called, from Intl (the database holds only codes):
+// symbol "€", "$", "NT$", "¥"; narrow symbol "$" for every dollar; English
+// name "US Dollar"; its noun, the name's last word ("dollar", "yen").
+const displayNames = new Intl.DisplayNames('en', { type: 'currency' });
+const symbolOf = (iso, currencyDisplay) => {
+    try {
+        return new Intl.NumberFormat('en', { style: 'currency', currency: iso, currencyDisplay })
+            .formatToParts(0).find(p => p.type === 'currency')?.value ?? iso;
+    } catch { return iso; }
+};
+function currencyNames(iso) {
+    let name = iso;
+    try { name = displayNames.of(iso) ?? iso; } catch { /* not a code Intl knows */ }
+    return { symbol: symbolOf(iso, 'symbol'), narrow: symbolOf(iso, 'narrowSymbol'), name, noun: norm(name).split(' ').pop() };
+}
+
+// A currency as written ("EUR", "€", "euros", "$", "yen") → { iso } or
+// { flag }. By code, then symbol, then name or its noun ("dollars"). When
+// several fit ("$", "dollars"): the group's own currency if it is one of
+// them, else US dollars if they are, else a flag.
+function resolveCurrency(text, currencies, groupIso) {
     const shown = cleanText(text, NAME_MAX);
     const upper = shown.toUpperCase();
     const byIso = currencies.find(c => c.iso === upper);
     if (byIso) return { iso: byIso.iso };
-    const bySymbol = currencies.filter(c => c.symbol && c.symbol.toUpperCase() === upper);
-    if (bySymbol.length === 1) return { iso: bySymbol[0].iso };
+    const all = currencies.map(c => ({ iso: c.iso, ...currencyNames(c.iso) }));
     const t = norm(text);
     const one = t.replace(/s$/, '');
-    const byName = currencies.filter(c => {
-        const label = norm(c.label ?? c.name ?? '');
-        return label === t || label === one || label.split(' ').some(w => w === t || w === one);
-    });
-    if (byName.length === 1) return { iso: byName[0].iso };
-    if (byName.length > 1 || bySymbol.length > 1) return { flag: `Several currencies match ${shown}` };
+    const steps = [
+        c => c.symbol.toUpperCase() === upper || c.narrow.toUpperCase() === upper,
+        c => norm(c.name) === t || norm(c.name) === one || c.noun === t || c.noun === one,
+    ];
+    for (const step of steps) {
+        const found = all.filter(step);
+        if (found.length === 1) return { iso: found[0].iso };
+        if (found.length > 1) {
+            const pick = found.find(c => c.iso === groupIso) ?? found.find(c => c.iso === 'USD');
+            return pick ? { iso: pick.iso } : { flag: `Several currencies match ${shown}` };
+        }
+    }
     return { flag: `Not a currency in Splitty: ${shown}` };
+}
+
+// Whether the sentence itself names currency `iso`: its code as a word, its
+// symbol, or its noun ("euro(s)", "dollar(s)", "yen"). The model also
+// answers the group's currency when none was said.
+function currencyInSentence(iso, sentence) {
+    const k = currencyNames(iso);
+    const said = words(norm(sentence));
+    return said.includes(iso.toLowerCase())
+        || sentence.includes(k.symbol) || sentence.includes(k.narrow)
+        || said.some(w => w === k.noun || w === `${k.noun}s`);
+}
+
+// "Today" for the prompt: the device's own date (the app sends it), when it
+// is within a day of the server's UTC date (every time zone is); otherwise
+// the server's.
+function pickToday(sent, now = new Date()) {
+    const own = now.toISOString().slice(0, 10);
+    if (typeof sent !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(sent)) return own;
+    const d = new Date(`${sent}T00:00:00Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== sent) return own;
+    return Math.abs(d - new Date(`${own}T00:00:00Z`)) <= 86400000 ? sent : own;
 }
 
 // A date the model worked out → whether it is a real day from a year back
@@ -272,8 +322,10 @@ function mapResult(raw, ctx) {
     // Not stated: the group's currency, as the form starts with (not "filled").
     let iso = ctx.groupIso;
     if (text(raw.currency)) {
-        const r = resolveCurrency(raw.currency, ctx.currencies);
-        if (r.iso) { iso = r.iso; fill('currencyIso', iso); } else flag('currencyIso', r.flag);
+        const r = resolveCurrency(raw.currency, ctx.currencies, ctx.groupIso);
+        if (r.flag) flag('currencyIso', r.flag);
+        else if (currencyInSentence(r.iso, ctx.sentence)) { iso = r.iso; fill('currencyIso', iso); }
+        else if (r.iso !== ctx.groupIso) flag('currencyIso', `Currency left as the group's: ${r.iso} is not in the sentence`);
     }
     if (!prefill.currencyIso) prefill.currencyIso = iso;
     const decimals = getDecimals(iso);
@@ -317,6 +369,21 @@ function mapResult(raw, ctx) {
     return { prefill, filled, flags };
 }
 
+// Whether the sentence says everyone shares ("for everyone", "all of us",
+// "iedereen") and the model's participants agree: none, a word for
+// everyone, or every member by name.
+const EVERYONE_WORDS = new Set(['everyone', 'everybody', 'all', 'all of us', 'us all', 'iedereen', 'allemaal', 'ons allemaal', 'the group', 'the whole group']);
+const EVERYONE_SAID = /\b(everyone|everybody|all of us|us all|all (two|three|four|five|six|seven|eight)( of us)?|the (two|three|four|five|six|seven|eight) of us|the (whole )?group|iedereen|allemaal|met z'?n (allen|tweeen|drieen|vieren))\b/;
+function everyone(participants, ctx) {
+    if (!EVERYONE_SAID.test(norm(ctx.sentence))) return false;
+    if (!participants?.length) return true;
+    if (participants.some(p => EVERYONE_WORDS.has(norm(p)))) return true;
+    // The model may list everyone by name though the sentence names nobody:
+    // fine when the names cover every member.
+    const ids = new Set(participants.map(p => resolveMention(p, ctx.members, ctx.meId).userId));
+    return ctx.members.every(m => ids.has(m.id));
+}
+
 // Who shares and how, onto prefill.shares (every member, in group order).
 // Anyone who cannot be placed leaves the split as the form starts it
 // (everyone, equally), with a flag.
@@ -326,6 +393,12 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
     const parts = (split === 'amounts' || split === 'weights') && Array.isArray(raw.parts)
         ? raw.parts.filter(p => p && typeof p === 'object' && text(p.who))
         : [];
+    // "For everyone": every member, equally, without a flag per name.
+    if (!parts.length && everyone(participants, ctx)) {
+        fill('shares', ctx.members.map(m => ({ userId: m.id, included: true })));
+        prefill.split = 'equal';
+        return;
+    }
     if (!participants?.length && !parts.length) return;
 
     let unresolved = false;
@@ -395,5 +468,5 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
 
 module.exports = {
     SCHEMA, SYSTEM, SENTENCE_MAX, cleanText, cleanSentence, buildMessages,
-    resolveMention, groundMention, resolveSaid, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
+    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
 };

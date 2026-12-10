@@ -9,11 +9,18 @@ import Field from '../Field/Field.jsx'
 // is filled in for them to check. Nothing is saved here.
 //
 // sentence, onSentence: the text, kept by the form so it survives closing
-// willReplace: the form already has something in it
+// willReplace: the form already has something in it (the sentence
+// replaces only what it says)
 // onResult({ prefill, filled, flags }): a usable answer; the form fills in
 // and closes the sheet
 const UNAVAILABLE = 'The assistant isn\'t available right now. Fill in the form yourself.'
 const CLIENT_TIMEOUT_MS = 25000
+
+// This device's date as YYYY-MM-DD, for "yesterday" and "last Friday".
+const localToday = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 export default function SentenceSheet({ groupId, sentence, onSentence, willReplace, onResult, onClose }) {
   const [reading, setReading] = useState(false)
@@ -31,7 +38,7 @@ export default function SentenceSheet({ groupId, sentence, onSentence, willRepla
     const abort = new AbortController()
     pending.current = abort
     try {
-      const { data } = await client.post('/admin/expense-from-sentence', { groupId, sentence }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
+      const { data } = await client.post('/admin/expense-from-sentence', { groupId, sentence, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
       onResult(data)
     } catch (err) {
       if (err?.code === 'ERR_CANCELED') return
@@ -54,7 +61,7 @@ export default function SentenceSheet({ groupId, sentence, onSentence, willRepla
         <p className="sheet-intro">
           Say who paid what and for whom, for example “I paid 42 for dinner with Bram yesterday”. You check the form before it is saved.
         </p>
-        <Field label="Sentence" hint={willReplace ? 'Replaces what is in the form now.' : undefined}>
+        <Field label="Sentence" hint={willReplace ? 'Only what the sentence says is replaced in the form.' : undefined}>
           <textarea
             rows={3}
             value={sentence}

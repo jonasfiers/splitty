@@ -23,12 +23,8 @@ const MEMBERS = [
     { id: 'anna', name: 'Anna Test' },
 ];
 const GROUPS = { default: MEMBERS, twoAnnas: [...MEMBERS, { id: 'anna2', name: 'Anna Peeters' }] };
-const CURRENCIES = [
-    { iso: 'EUR', symbol: '€', label: 'Euro' },
-    { iso: 'USD', symbol: '$', label: 'US dollar' },
-    { iso: 'JPY', symbol: '¥', label: 'Japanese yen' },
-    { iso: 'TWD', symbol: 'NT$', label: 'New Taiwan dollar' },
-];
+// Codes only, as production's database holds them (sentenceExpense.js names them).
+const CURRENCIES = ['EUR', 'USD', 'JPY', 'TWD'].map(iso => ({ iso }));
 const CATEGORIES = ['Groceries', 'Restaurants', 'Drinks', 'Stay', 'Taxi', 'Fuel', 'Tickets', 'Parking']
     .map(name => ({ id: `cat-${name.toLowerCase()}`, name }));
 
@@ -36,7 +32,8 @@ const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'sentences.jso
 
 // One expected field against the result: true when it matches.
 function check(field, want, { prefill, filled, flags }) {
-    if (field === 'flags') return want.every(f => flags.some(x => x.field === f));
+    // flags: these fields must be flagged; [] = no flags at all.
+    if (field === 'flags') return want.length ? want.every(f => flags.some(x => x.field === f)) : flags.length === 0;
     if (field === 'shares') {
         if (want === null) return !filled.includes('shares');
         const included = (prefill.shares ?? []).filter(s => s.included).map(s => s.userId).sort();

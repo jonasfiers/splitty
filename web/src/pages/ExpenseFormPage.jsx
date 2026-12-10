@@ -95,12 +95,25 @@ export default function ExpenseFormPage() {
   })
   const note = field => (marked.has(field) ? 'from sentence' : undefined)
 
-  // A new expense's form from a prefill: a trip item's details (location
-  // state) or a sentence's answer. Everything not in it goes back to how a
-  // new expense starts (today, paid by me, everyone sharing equally), so a
-  // second sentence replaces the first. prefill.shares: [{ userId, included,
-  // amount? }]; split 'amounts' keeps their amounts, otherwise the included
-  // ones split the total equally.
+  // The split from a prefill's shares ([{ userId, included, amount? }], or
+  // none: everyone): split 'amounts' keeps their amounts, otherwise the
+  // included ones split the total equally. Split here: the effect below only
+  // re-splits when the amount changes. Amounts per person stay as given, even
+  // if they look equal: the effect must not re-split them when it sees the
+  // new amount (as for a loaded edit).
+  const applyShares = (p, usrs, amount, payer) => {
+    const given = p.shares ? new Map(p.shares.map(s => [s.userId, s])) : null
+    const next = usrs.map(u => {
+      const s = given?.get(u.id)
+      return s ? { userId: u.id, included: Boolean(s.included), amount: s.amount ?? 0 } : { userId: u.id, amount: 0, included: !given }
+    })
+    loaded.current = p.split === 'amounts' ? { amount } : null
+    setShares(p.split === 'amounts' ? next : recalculate(next, Number(amount) || 0, payer))
+  }
+
+  // A new expense's form from a prefill (a trip item's details, location
+  // state): everything not in it starts as a new expense does (today, paid
+  // by me, everyone sharing equally).
   const applyPrefill = (p, { usrs, cats, curs, grps }) => {
     // A trip entry's category may be a parent (Admin → Trip categories
     // allows "Transport"); an expense goes in a leaf, so then start empty.
@@ -116,16 +129,7 @@ export default function ExpenseFormPage() {
       date: p.date || today(),
       paidByUserId: payer,
     }))
-    const given = p.shares ? new Map(p.shares.map(s => [s.userId, s])) : null
-    const next = usrs.map(u => {
-      const s = given?.get(u.id)
-      return s ? { userId: u.id, included: Boolean(s.included), amount: s.amount ?? 0 } : { userId: u.id, amount: 0, included: !given }
-    })
-    // Split here: the effect below only re-splits when the amount changes.
-    // Amounts per person stay as given, even if they look equal: the effect
-    // must not re-split them when it sees the new amount (as for a loaded edit).
-    loaded.current = p.split === 'amounts' ? { amount } : null
-    setShares(p.split === 'amounts' ? next : recalculate(next, Number(amount) || 0, payer))
+    applyShares(p, usrs, amount, payer)
   }
 
   useEffect(() => {
@@ -197,9 +201,26 @@ export default function ExpenseFormPage() {
     setShares(prev => (isEqualSplit(prev) ? recalculate(prev, form.amount, form.paidByUserId) : prev))
   }, [form.amount])
 
+  // A sentence's answer fills in only what the sentence said (`filled`);
+  // everything else stays as it is: a trip item's details, what the user
+  // typed, what an earlier sentence filled in (still marked).
   const fillFromSentence = ({ prefill: p, filled, flags: left }) => {
-    applyPrefill(p, { usrs: users, cats: categories, curs: currencies, grps: groups })
-    setMarked(new Set(filled))
+    const said = f => filled.includes(f)
+    const amount = said('amount') ? p.amount : form.amount
+    const payer = said('paidByUserId') ? p.paidByUserId : form.paidByUserId
+    setForm(f => ({
+      ...f,
+      ...(said('description') && { description: p.description }),
+      ...(said('categoryId') && { categoryId: p.categoryId }),
+      ...(said('date') && { date: p.date }),
+      ...(said('currencyIso') && { currencyIso: p.currencyIso }),
+      amount,
+      paidByUserId: payer,
+    }))
+    // Shares said: as said. Otherwise the amount effect re-splits an equal
+    // split for a new amount, as when the user types one.
+    if (said('shares')) applyShares(p, users, amount, payer)
+    setMarked(m => new Set([...m, ...filled]))
     setFlags(left)
     setError('')
     setSentenceOpen(false)
@@ -345,7 +366,11 @@ export default function ExpenseFormPage() {
                     iso={form.currencyIso}
                     value={form.amount}
                     onChange={(val, source) => {
-                      if (source === 'event') unmark('amount')
+                      if (source === 'event') {
+                        unmark('amount')
+                        // An equal split follows the new total: no longer the sentence's.
+                        if (isEqualSplit(shares)) unmark('shares')
+                      }
                       setForm(f => ({ ...f, amount: val }))
                     }}
                     autoFocus={!isEdit}

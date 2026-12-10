@@ -3305,9 +3305,10 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .sentence-flags li + li { margin-top: 2px; }
 .sentence-problem p { margin: 0; }
 .sentence-problem ul { margin: 6px 0 0; padding-left: 18px; }
-.field-note {
+.field-mark {
+  display: inline-block; vertical-align: 1px; line-height: 1.5; padding: 0 7px; margin: 0;
   font-weight: 500; font-size: var(--fs-xs); color: var(--accent-text); background: var(--accent-light);
-  border-radius: 999px; padding: 1px 7px; text-transform: none; letter-spacing: 0; white-space: nowrap;
+  border-radius: 999px; text-transform: none; letter-spacing: 0; white-space: nowrap;
 }
 .sentence-sheet textarea { resize: vertical; }
 .share-row { align-items: center; margin-bottom: .4rem; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 10rem); }

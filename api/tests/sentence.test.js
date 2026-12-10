@@ -24,6 +24,8 @@ before(async () => {
     await makeAdmin(anna);
     await makeAdmin(outsider);
     groupId = await createGroup([anna, bram, chloe]);
+    // Production's currencies are codes only: no symbol or name to lean on.
+    await run('MATCH (c:Currency) REMOVE c.symbol, c.label');
 });
 after(async () => {
     await stopApi();
@@ -169,4 +171,45 @@ test('the model unreachable (nothing listening) is 503 too', async () => {
     const res = await anna.api.post(URL_PATH, { groupId, sentence: 'Lunch 5 euro' });
     assert.equal(res.status, 503);
     assert.equal(res.body.error, 'unavailable');
+});
+
+test('currencies by symbol or name, though the database holds only codes; only when said', async () => {
+    await restartApi({ LLM_URL: fake.url, LLM_TIMEOUT_MS: '1500' });
+    const dana = await createUser('Dana');
+    await makeAdmin(dana);
+    const g = await createGroup([dana, bram]);
+    fake.requests.length = 0;
+    fake.reply = { answer: { ...NONE, amount: 18.5, currency: '€' } };
+    const eur = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Taxi €18,50 with Bram' });
+    assert.equal(eur.status, 200);
+    assert.equal(eur.body.prefill.currencyIso, 'EUR');
+    assert.ok(eur.body.filled.includes('currencyIso'));
+    assert.match(fake.requests[0].body.messages[1].content, /Currencies: .*EUR \(€, Euro\)/);
+    assert.match(fake.requests[0].body.messages[1].content, /USD \(\$, US Dollar\)/);
+
+    fake.reply = { answer: { ...NONE, amount: 30, currency: 'dollars' } };
+    const usd = await dana.api.post(URL_PATH, { groupId: g, sentence: '30 dollars for gas' });
+    assert.equal(usd.body.prefill.currencyIso, 'USD');
+    assert.equal(usd.body.prefill.amount, 3000);
+
+    fake.reply = { answer: { ...NONE, amount: 9, currency: 'EUR' } };
+    const unsaid = await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9' });
+    assert.equal(unsaid.body.prefill.currencyIso, 'EUR');
+    assert.ok(!unsaid.body.filled.includes('currencyIso'), 'the group\'s currency, not said: not marked');
+});
+
+test('today: the device\'s date when within a day of the server\'s', async () => {
+    const dana = await createUser('Dina');
+    await makeAdmin(dana);
+    const g = await createGroup([dana]);
+    fake.reply = { answer: { ...NONE, amount: 9 } };
+    const own = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const todayIn = () => /^Today: (\S+)/.exec(fake.requests.at(-1).body.messages[1].content)[1];
+    await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9', today: tomorrow });
+    assert.equal(todayIn(), tomorrow);
+    await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9', today: '2020-01-01' });
+    assert.equal(todayIn(), own);
+    await dana.api.post(URL_PATH, { groupId: g, sentence: 'Parking 9' });
+    assert.equal(todayIn(), own);
 });

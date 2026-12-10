@@ -34,12 +34,16 @@
     { "id": "yen", "sentence": "Ramen 1800 yen, I paid, split with Chloé",
       "expect": { "amount": 1800, "currencyIso": "JPY", "shares": { "included": ["anna", "chloe"] } } },
     { "id": "twd", "sentence": "Bram paid NT$450 for bubble tea for the three of us",
-      "expect": { "amount": 45000, "currencyIso": "TWD", "paidByUserId": "bram" } },
+      "expect": { "amount": 45000, "currencyIso": "TWD", "paidByUserId": "bram", "shares": { "included": ["anna", "bram", "chloe"] } } },
     { "id": "for-him-only", "sentence": "I paid 50 for Bram's train ticket",
       "expect": { "amount": 5000, "paidByUserId": "anna", "shares": { "included": ["bram"] } } },
     { "id": "no-date", "sentence": "Chloé paid 9 for parking",
       "expect": { "amount": 900, "paidByUserId": "chloe", "date": null } },
     { "id": "category-everyone", "sentence": "Groceries 33,10 at Delhaize, paid by me, shared by everyone",
-      "expect": { "amount": 3310, "categoryId": "cat-groceries", "paidByUserId": "anna" } }
+      "expect": { "amount": 3310, "categoryId": "cat-groceries", "paidByUserId": "anna", "shares": { "included": ["anna", "bram", "chloe"] } } },
+    { "id": "third-person", "sentence": "Bram paid 40 for the museum tickets for him and Chloé",
+      "expect": { "amount": 4000, "paidByUserId": "bram", "shares": { "included": ["bram", "chloe"] } } },
+    { "id": "currency-unsaid", "sentence": "Chloé paid 12 for the bus",
+      "expect": { "amount": 1200, "currencyIso": "EUR", "flags": [] } }
   ]
 }

@@ -192,13 +192,19 @@ try {
       amount: group('Amount')?.querySelector('input')?.value,
       description: group('Description')?.querySelector('input')?.value,
       payer: group('Paid by')?.textContent,
-      marked: [...document.querySelectorAll('#expense-form .field-note')].length,
+      marked: [...document.querySelectorAll('#expense-form .field-mark')].length,
       flags: document.querySelector('.sentence-flags')?.textContent,
       shares: [...document.querySelectorAll('.share-row input:not([type=checkbox])')].map(i => i.value),
     }
   })()`)
   expect(!filled.sheet && filled.amount === '€ 18.50' && filled.description === 'Taxi' && /Robin/.test(filled.payer), `the form is filled in: amount, description, payer (${JSON.stringify(filled)})`)
   expect(filled.marked === 4 && filled.flags === 'No category called Transport', 'the filled fields are marked and what it could not place is listed')
+  const row = await evaluate(`(() => {
+    const top = sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().top ?? -1)
+    const labels = [...document.querySelectorAll('.expense-amount label')].map(l => Math.round(l.getBoundingClientRect().height))
+    return { currency: top('.expense-amount .form-group:first-child button'), amount: top('.expense-amount .currency-input'), labels }
+  })()`)
+  expect(row.currency > 0 && row.currency === row.amount && row.labels[0] === row.labels[1], `the marker keeps Currency and Amount side by side, level (${JSON.stringify(row)})`)
   expect(filled.shares.join('|') === '€ 9.25|€ 9.25', `split equally between the two (${filled.shares.join('|')})`)
   expect(server.posts.includes('POST /admin/expense-from-sentence'), 'the sentence went to the API')
   await evaluate(`(() => {
@@ -207,7 +213,7 @@ try {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
   await sleep(100)
-  expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-note')].length`) === 3, 'changing a field takes its marker away')
+  expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-mark')].length`) === 3, 'changing a field takes its marker away')
   server.setAdmin(false)
   const sentenceErrs = takeErrors()
   expect(sentenceErrs.length === 0, `no errors${sentenceErrs.length ? ` — ${sentenceErrs.join(' | ')}` : ''}`)

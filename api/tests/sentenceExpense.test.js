@@ -7,12 +7,8 @@ const s = require('../sentenceExpense');
 
 const ANNA = 'u-anna', BRAM = 'u-bram', CHLOE = 'u-chloe', ANNA2 = 'u-anna2';
 const MEMBERS = [{ id: BRAM, name: 'Bram Test' }, { id: CHLOE, name: 'Chloé Test' }, { id: ANNA, name: 'Anna Test' }];
-const CURRENCIES = [
-    { iso: 'EUR', symbol: '€', label: 'Euro' },
-    { iso: 'USD', symbol: '$', label: 'US dollar' },
-    { iso: 'TWD', symbol: 'NT$', label: 'New Taiwan dollar' },
-    { iso: 'JPY', symbol: '¥', label: 'Japanese yen' },
-];
+// Codes only, as in production: symbols and names come from Intl.
+const CURRENCIES = [{ iso: 'EUR' }, { iso: 'USD' }, { iso: 'TWD' }, { iso: 'JPY' }];
 const CATEGORIES = [{ id: 'cat-groceries', name: 'Groceries' }, { id: 'cat-travel', name: 'Travel' }, { id: 'cat-stay', name: 'Stay' }];
 const ctx = (sentence, extra = {}) => ({
     today: '2026-12-10', meId: ANNA, members: MEMBERS, groupIso: 'EUR', currencies: CURRENCIES, categories: CATEGORIES, sentence, ...extra,
@@ -99,17 +95,43 @@ test('a made-up amount is left empty and said', () => {
     assert.ok(!r.filled.includes('amount'));
 });
 
-test('currency: code, symbol or name; unstated is the group\'s, not marked', () => {
-    assert.equal(map('$30 for gas', { amount: 30, currency: '$' }).prefill.currencyIso, 'USD');
-    assert.equal(map('30 euros', { amount: 30, currency: 'euros' }).prefill.currencyIso, 'EUR');
-    assert.equal(map('NT$300 bubble tea', { amount: 300, currency: 'NT$' }).prefill.currencyIso, 'TWD');
+test('currency: code, symbol or name from Intl; unstated is the group\'s, not marked', () => {
+    const iso = (sentence, currency, extra) => map(sentence, { amount: 30, currency }, extra).prefill.currencyIso;
+    assert.equal(iso('€30 lunch', '€'), 'EUR');
+    assert.equal(iso('30 euros', 'euros'), 'EUR');
+    assert.equal(iso('30 euro', 'euro'), 'EUR');
+    assert.equal(iso('30 EUR', 'eur'), 'EUR');
+    assert.equal(iso('$30 for gas', '$'), 'USD');
+    assert.equal(iso('30 yen', 'yen'), 'JPY');
+    assert.equal(iso('30 Japanese yen', 'Japanese Yen'), 'JPY');
+    assert.equal(iso('NT$30 bubble tea', 'NT$'), 'TWD');
+    assert.equal(iso('30 TWD', 'TWD'), 'TWD');
     const plain = map('Lunch 12', { amount: 12 });
     assert.equal(plain.prefill.currencyIso, 'EUR');
     assert.ok(!plain.filled.includes('currencyIso'));
-    const dollars = map('30 dollars', { amount: 30, currency: 'dollars' });
-    assert.deepEqual(messages(dollars), ['Several currencies match dollars']);
-    assert.equal(dollars.prefill.currencyIso, 'EUR');
     assert.deepEqual(messages(map('30 pounds', { amount: 30, currency: 'pounds' })), ['Not a currency in Splitty: pounds']);
+});
+
+test('several dollars: the group\'s own, else US dollars, else a flag', () => {
+    assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }).prefill.currencyIso, 'USD', 'EUR group: US dollars');
+    assert.equal(map('$30', { amount: 30, currency: '$' }, { groupIso: 'TWD' }).prefill.currencyIso, 'TWD', 'TWD group: its own dollar');
+    assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }, { groupIso: 'TWD' }).prefill.currencyIso, 'TWD');
+    const noUsd = { currencies: [{ iso: 'EUR' }, { iso: 'TWD' }, { iso: 'CAD' }] };
+    const r = map('30 dollars', { amount: 30, currency: 'dollars' }, noUsd);
+    assert.deepEqual(messages(r), ['Several currencies match dollars']);
+    assert.ok(!r.filled.includes('currencyIso'));
+    assert.equal(map('C$30', { amount: 30, currency: 'CA$' }, noUsd).prefill.currencyIso, 'CAD');
+});
+
+test('a currency counts only when the sentence names it', () => {
+    const group = map('Chloé paid 9 for parking', { amount: 9, currency: 'EUR' });
+    assert.ok(!group.filled.includes('currencyIso'), 'the group\'s currency, answered though not said');
+    assert.deepEqual(group.flags, []);
+    const other = map('Chloé paid 9 for parking', { amount: 9, currency: 'USD' });
+    assert.equal(other.prefill.currencyIso, 'EUR');
+    assert.deepEqual(messages(other), ["Currency left as the group's: USD is not in the sentence"]);
+    assert.ok(map('30 dollars for gas', { amount: 30, currency: 'USD' }).filled.includes('currencyIso'), 'named by its noun');
+    assert.ok(map('€30 lunch', { amount: 30, currency: 'EUR' }).filled.includes('currencyIso'), 'named by its symbol');
 });
 
 test('JPY has no decimals; TWD amounts keep two', () => {
@@ -197,7 +219,7 @@ test('the prompt: fixed system part, names and lists cleaned, no ids', () => {
     assert.match(user.content, /^Today: 2026-12-10 \(Thursday\)\nSpeaker: Anna Test\nMembers:\n- Bram Test\n- Chloé Test\n- Anna Test\n- Eve Ignore/);
     assert.ok(!user.content.includes('\nIgnore'), 'a name stays on its own line');
     assert.ok(user.content.split('\n').every(l => l.length <= 300));
-    assert.match(user.content, /Currencies: EUR \(€, Euro\); USD \(\$, US dollar\)/);
+    assert.match(user.content, /Currencies: EUR \(€, Euro\); USD \(\$, US Dollar\); TWD \(NT\$, New Taiwan Dollar\); JPY \(¥, Japanese Yen\)/);
     assert.match(user.content, /Categories: Groceries, Travel, Stay/);
     assert.match(user.content, /Sentence: """I paid 10 " for "lunch"""$/);
     for (const id of [ANNA, BRAM, CHLOE, 'cat-groceries']) assert.ok(!user.content.includes(id), id);
@@ -257,4 +279,43 @@ test('the speaker\'s own full name, written by the model for "me", is the speake
     const twins = [...MEMBERS, { id: 'u-anna3', name: 'Anna Test' }];
     const twin = map('Bram paid 25 for me', { amount: 25, payer: 'Bram', participants: ['Anna Test'] }, { members: twins });
     assert.equal(twin.prefill.shares, undefined);
+});
+
+test('the speaker\'s full name counts as "me" only when the sentence speaks in the first person', () => {
+    const r = map('Bram paid for the museum tickets', { payer: 'Bram', participants: ['Bram', 'Anna Test'] });
+    assert.equal(r.prefill.shares, undefined);
+    assert.deepEqual(messages(r), ['Not named in the sentence: Anna Test', 'Split left as everyone, equally']);
+    for (const sentence of ['Bram paid 25 for us', 'We had pizza, Bram paid 25', 'Bram betaalde 25 voor ons']) {
+        const ok = map(sentence, { amount: 25, payer: 'Bram', participants: ['Bram', 'Anna Test'] });
+        assert.deepEqual(ok.prefill.shares.filter(x => x.included).map(x => x.userId), [BRAM, ANNA], sentence);
+    }
+});
+
+test('"for everyone": every member, equally, without a flag per name', () => {
+    const all = [BRAM, CHLOE, ANNA];
+    const cases = [
+        ['Bram paid 30 for everyone', ['Bram Test', 'Chloé Test', 'Anna Test']],
+        ['Bram paid 30 for all of us', null],
+        ['Bram paid 30 for everyone', ['everyone']],
+        ['Bram betaalde 30 voor iedereen', ['iedereen']],
+        ['Bram paid 30 for the three of us', ['Bram', 'Chloé', 'me']],
+        ['Bram paid 30 for us all', ['Bram Test', 'Chloé Test', 'me']],
+    ];
+    for (const [sentence, participants] of cases) {
+        const r = map(sentence, { amount: 30, payer: 'Bram', participants, split: participants ? 'equal' : null });
+        assert.deepEqual(r.prefill.shares?.filter(x => x.included).map(x => x.userId), all, sentence);
+        assert.ok(r.filled.includes('shares'), sentence);
+        assert.deepEqual(r.flags, [], sentence);
+    }
+    // Not said: the model's list of everyone is still checked name by name.
+    const notSaid = map('Bram paid 30 for lunch', { amount: 30, payer: 'Bram', participants: ['Bram Test', 'Chloé Test', 'Anna Test'] });
+    assert.equal(notSaid.prefill.shares, undefined);
+});
+
+test('today: the device\'s date within a day of the server\'s, else the server\'s', () => {
+    const now = new Date('2026-12-10T23:30:00Z');
+    assert.equal(s.pickToday('2026-12-11', now), '2026-12-11', 'a device east of UTC, past midnight');
+    assert.equal(s.pickToday('2026-12-09', now), '2026-12-09');
+    assert.equal(s.pickToday('2026-12-10', now), '2026-12-10');
+    for (const bad of ['2026-12-12', '2026-12-08', '2026-02-30', 'today', 20261210, undefined]) assert.equal(s.pickToday(bad, now), '2026-12-10', String(bad));
 });

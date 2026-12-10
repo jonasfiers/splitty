@@ -1,11 +1,13 @@
 # Expense from a sentence (admins, 2026-12-10)
 
 An admin types or dictates one sentence on **New expense** ("Bram paid 18,50 for the taxi, split with me"); the home
-model reads it and the form on screen is filled in, with the filled fields marked "from sentence" and anything it could
+model reads it and the form on screen is filled in (only the fields the sentence states; the rest, e.g. a trip item's
+details or what was typed, stays), with the filled fields marked "from sentence" and anything it could
 not place listed at the top. The user checks and saves as usual: the model never saves anything.
 
 ## How it works
-- `POST /admin/expense-from-sentence` `{ groupId, sentence }` (routes/admin.js): admins only, only while `LLM_URL` is
+- `POST /admin/expense-from-sentence` `{ groupId, sentence, today }` (`today`: the device's date, used when within a
+  day of the server's UTC date) (routes/admin.js): admins only, only while `LLM_URL` is
   set (`GET /admin/me` answers `sentenceExpense: true|false`, the app shows the row from that). Sentence 3–300
   characters; the caller must be in the group. 10 calls a minute per admin; one call at a time to the model across
   Splitty (a second one gets 429 "busy", not a queue).
@@ -17,9 +19,11 @@ not place listed at the top. The user checks and saves as usual: the model never
   of the model's name that the sentence itself contains ("Anna Test" from the member list counts as the "Anna" typed; a
   name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
   start; two matches or none = a flag, never a guess; amounts to minor units (a number that is not written in
-  the sentence is refused), currency by code/symbol/name, category by exact leaf name, dates a year back to a month
+  the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; several dollars → the group's,
+  else USD, else a flag), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
   ahead (today's date is never marked, it is the form's default); the speaker's own exact full name
-  counts as "me" (the model sometimes writes it for "me"), unless another member has the same full name, weights (nights) split by largest remainder. Amount splits are not rescaled.
+  counts as "me" (the model sometimes writes it for "me") when the sentence speaks in the first person, unless another
+  member has the same full name, weights (nights) split by largest remainder. Amount splits are not rescaled.
 - Errors: 503 model unreachable/5xx, 504 too slow, 429 busy or rate limit, 422 nothing usable. The sheet then says the
   assistant isn't available and the form works as always.
 - Log: one line per call, `[sentence] user=<id> ms=<n> outcome=ok|timeout|unavailable|busy|unreadable flags=<n>`. The

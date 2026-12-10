@@ -92,11 +92,12 @@ async function sentenceContext(req, res, next) {
         ]);
         const g = group.groups[0];
         res.locals.ctx = {
-            today: new Date().toLocaleDateString('en-CA'), // the server's own day, as YYYY-MM-DD
+            today: sentenceExpense.pickToday(req.body?.today),
             meId: req.user.id,
             members: g.members.map(m => ({ id: m.id, name: m.name })),
             groupIso: g.iso,
-            currencies: currencies.map(c => ({ iso: c.iso, symbol: c.symbol, label: c.label })),
+            // Codes only: sentenceExpense.js names them (symbol, English name) with Intl.
+            currencies: currencies.map(c => ({ iso: c.iso })),
             // Expenses go in a leaf category: no parents in the list.
             categories: categories.filter(c => !categories.some(x => x.parentId === c.id)).map(c => ({ id: c.id, name: c.name })),
             sentence,
