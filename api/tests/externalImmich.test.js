@@ -618,3 +618,154 @@ test('deny list is required, and this host\'s own global ranges are always added
     assert.match(ext.deniedBy('2a02:1812:1422:9800::5', cfg.nets), /denied/);
     assert.equal(ext.deniedBy('2a02:1812:9999:1201::1', cfg.nets), null);
 });
+
+// ── Videos: stream() (2026-12-13) ──
+
+const VID = '/api/assets/00000000-0000-4000-8000-000000000022/video/playback';
+const readAll = async body => { const parts = []; for await (const c of body) parts.push(c); return Buffer.concat(parts); };
+const closed = body => require('node:stream/promises').finished(body).catch(() => {});
+const waitFor = async (cond, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await new Promise(r => setTimeout(r, 20)); } };
+
+test('stream: a strict Range is passed on, the 206 comes back with the safe headers only', async () => {
+    const seen = [];
+    handler = (req, res) => {
+        seen.push({ url: req.url, range: req.headers.range, accept: req.headers.accept });
+        res.writeHead(206, {
+            'content-type': 'video/QuickTime', 'content-length': '3', 'content-range': 'bytes 1-3/10', 'accept-ranges': 'bytes',
+            etag: '"abc"', 'last-modified': 'Sat, 12 Dec 2026 10:00:00 GMT', 'set-cookie': 'x=1', 'content-disposition': 'attachment', 'x-evil': 'y',
+            'content-security-policy': "default-src *",
+        });
+        res.end('abc');
+    };
+    const c = localClient();
+    const r = await c.stream(ORIGIN, VID, { key: 'K' }, { range: 'bytes=1-3', owner: 'ann' });
+    assert.equal(r.status, 206);
+    assert.deepEqual(r.headers, { 'content-type': 'video/quicktime', 'content-length': '3', 'content-range': 'bytes 1-3/10', 'accept-ranges': 'bytes', etag: '"abc"', 'last-modified': 'Sat, 12 Dec 2026 10:00:00 GMT' });
+    assert.equal(String(await readAll(r.body)), 'abc');
+    await waitFor(() => c._state().streams === 0);
+    assert.deepEqual(seen[0], { url: `${VID}?key=K`, range: 'bytes=1-3', accept: 'video/*' });
+    // Anything but one plain byte range is not passed on.
+    for (const range of ['bytes=0-1,5-6', 'bytes=0-1\r\nx: y', 'items=0-1', 'bytes = 0-1', 'bytes=0-1 ']) {
+        const s = await c.stream(ORIGIN, VID, {}, { range, owner: 'ann' });
+        await readAll(s.body);
+        assert.equal(seen.at(-1).range, undefined, JSON.stringify(range));
+    }
+    // Only the video path template, with a UUID, and only with an owner.
+    hits.length = 0;
+    for (const p of ['/api/assets/x/video/playback', '/api/assets/00000000-0000-4000-8000-000000000022/thumbnail', '/api/shared-links/me',
+        '/api/assets/00000000-0000-4000-8000-000000000022/original']) {
+        await rejectsWith(c.stream(ORIGIN, p, {}, { owner: 'ann' }), 404, /path refused/);
+    }
+    await rejectsWith(c.stream(ORIGIN, VID, {}, {}), 404, /owner/);
+    assert.equal(hits.length, 0);
+    c.close();
+});
+
+test('stream: only video/*; redirects, errors and encodings refused; a 416 is passed on', async () => {
+    const c = localClient();
+    for (const type of ['text/html', 'image/jpeg', 'application/octet-stream', 'image/svg+xml', 'video', '']) {
+        handler = (req, res) => { res.writeHead(200, type ? { 'content-type': type } : {}); res.end('<script>alert(1)</script>'); };
+        await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 502, /content-type/);
+    }
+    const target = [];
+    const other = https.createServer(certs.certs['photos.example.org'], (req, res) => { target.push(req.url); res.writeHead(200, { 'content-type': 'video/mp4' }); res.end('x'); });
+    await new Promise(r => other.listen(0, '127.0.0.1', r));
+    handler = (req, res) => { res.writeHead(302, { location: `https://photos.example.org:${other.address().port}${VID}`, 'content-type': 'video/mp4' }); res.end(); };
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 502, /redirect/);
+    assert.equal(target.length, 0, 'the redirect target was never asked');
+    other.closeAllConnections();
+    await new Promise(r => other.close(r));
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'video/mp4', 'content-encoding': 'gzip' }); res.end('x'); };
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 502, /content-encoding/);
+    handler = (req, res) => { res.writeHead(204, { 'content-type': 'video/mp4' }); res.end(); };
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 502, /status 204/);
+    handler = (req, res) => { res.writeHead(416, { 'content-range': 'bytes */4' }); res.end(); };
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann', range: 'bytes=9-' }), 416);
+    handler = (req, res) => { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{}'); };
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 410);
+    assert.equal(c._state().streams, 0);
+    c.close();
+});
+
+// A server whose videos never finish: headers and a first chunk, then
+// nothing. `closed` counts requests whose connection was closed.
+function hangingVideos() {
+    const state = { open: 0, closed: 0 };
+    handler = (req, res) => {
+        state.open++;
+        req.on('close', () => { state.open--; state.closed++; });
+        res.writeHead(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 0-999999/1000000' });
+        res.write(Buffer.alloc(100));
+    };
+    return state;
+}
+
+test('stream: per-owner, per-server and total caps answer 429; a closed viewer frees its slot and closes the upstream', async () => {
+    const state = hangingVideos();
+    const c = localClient({ limits: { streams: 4, streamsPerOrigin: 3, streamsPerOwner: 2 } });
+    const a1 = await c.stream(ORIGIN, VID, {}, { owner: 'ann' });
+    const a2 = await c.stream(ORIGIN, VID, {}, { owner: 'ann' });
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 429, /too many videos at once/);
+    const b1 = await c.stream(ORIGIN, VID, {}, { owner: 'bob' });
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'bob' }), 429, /right now/, 'one server: 3 at most');
+    const o1 = await c.stream('https://other.example.org', VID, {}, { owner: 'cas' }).catch(e => e); // another server: its own count
+    assert.ok(o1 instanceof FetchError && o1.status === 502, 'not a 429 (the certificate is for photos.example.org)');
+    assert.equal(c._state().streams, 3);
+    assert.equal(c._state().active, 0, 'streams do not take the thumbnails\' slots');
+    // Thumbnails still go through while the stream slots are full.
+    const saved = handler;
+    handler = (req, res) => (req.url.includes('thumbnail') ? (res.writeHead(200, { 'content-type': 'image/jpeg' }), res.end('j')) : saved(req, res));
+    assert.equal((await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 100 })).status, 200);
+    handler = saved;
+    // The viewer leaves: the upstream request is closed, the slot is free.
+    assert.equal(state.closed, 0);
+    a1.body.destroy();
+    await waitFor(() => state.closed === 1);
+    assert.equal(c._state().streams, 2);
+    const a3 = await c.stream(ORIGIN, VID, {}, { owner: 'ann' });
+    for (const s of [a2, b1, a3]) s.body.destroy();
+    await waitFor(() => state.closed === 4 && c._state().streams === 0);
+    c.close();
+});
+
+test('stream: a stall, the byte cap and the deadline cut it; none of it (nor a viewer leaving) opens the breaker', async () => {
+    const state = hangingVideos();
+    const c = localClient({ limits: { streamIdleMs: 300, streamMaxMs: 5000, breakerFailures: 1 } });
+    let t = Date.now();
+    const s = await c.stream(ORIGIN, VID, {}, { owner: 'ann' });
+    s.body.resume();
+    await closed(s.body);
+    assert.ok(Date.now() - t < 2000, `stalled stream cut after ${Date.now() - t} ms`);
+    await waitFor(() => state.closed === 1 && c._state().streams === 0);
+    // A viewer that leaves, ten times: still not the server's fault.
+    for (let i = 0; i < 10; i++) { const v = await c.stream(ORIGIN, VID, {}, { owner: 'ann' }); v.body.destroy(); }
+    // Bytes: cut past the cap.
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': '5000' }); res.end(Buffer.alloc(5000)); };
+    const big = await c.stream(ORIGIN, VID, {}, { owner: 'ann', maxBytes: 1000 });
+    let got = 0;
+    big.body.on('data', d => { got += d.length; });
+    await closed(big.body);
+    assert.ok(got <= 1000 + 65536 && got < 5000, `${got} bytes passed on`);
+    // A dripping server: cut at the overall deadline, even though it never stalls.
+    const d = localClient({ limits: { streamIdleMs: 1000, streamMaxMs: 600, breakerFailures: 1 } });
+    handler = (req, res) => { res.writeHead(200, { 'content-type': 'video/mp4' }); const i = setInterval(() => res.write('x'), 50); req.on('close', () => clearInterval(i)); };
+    t = Date.now();
+    const drip = await d.stream(ORIGIN, VID, {}, { owner: 'ann' });
+    drip.body.resume();
+    await closed(drip.body);
+    assert.ok(Date.now() - t < 1500, `cut after ${Date.now() - t} ms`);
+    // A failing video (500) is not counted either: thumbnails carry on.
+    handler = (req, res) => (req.url.includes('thumbnail') ? (res.writeHead(200, { 'content-type': 'image/jpeg' }), res.end('j')) : (res.writeHead(500), res.end()));
+    for (let i = 0; i < 3; i++) await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 502, /status 500/);
+    assert.equal(c._state().breakers.size, 0, 'no breaker entry from streams');
+    assert.equal((await c.get(ORIGIN, '/api/assets/x/thumbnail', {}, { kind: 'image', maxBytes: 100 })).status, 200);
+    // But an open breaker (from the server's photos) stops streams too.
+    handler = (req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); };
+    await rejectsWith(c.get(ORIGIN, '/api/x', {}), 502);
+    hits.length = 0;
+    await rejectsWith(c.stream(ORIGIN, VID, {}, { owner: 'ann' }), 503, /tries again/);
+    assert.equal(hits.length, 0);
+    assert.equal(c._state().streams, 0);
+    c.close(); d.close();
+    server.closeAllConnections();
+});

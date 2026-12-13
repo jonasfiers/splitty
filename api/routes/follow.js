@@ -20,7 +20,8 @@ router.get('/:token', async (req, res) => {
             at: p.at, lat: p.lat, lon: p.lon, ratio: p.ratio, video: p.video, id: p.id, album: p.album,
             thumb: `/follow/${token}/photos/${p.album}/${p.id}/thumbnail`,
             preview: `/follow/${token}/photos/${p.album}/${p.id}/preview`,
-            ...(p.video && !p.still ? { play: `/follow/${token}/photos/${p.album}/${p.id}/video` } : {}),
+            // Another server's videos: stills only here (streamVideo refuses them too).
+            ...(p.video && !p.external ? { play: `/follow/${token}/photos/${p.album}/${p.id}/video` } : {}),
         });
         res.json({ ...view, photos: view.photos.map(shape), cover: view.cover ? shape(view.cover) : null });
     } catch (err) {
@@ -79,7 +80,8 @@ router.get('/:token/meta', async (req, res) => {
     }
 });
 
-// A video the link shows, streamed (tripPhotos.streamVideo).
+// A video the link shows, streamed (tripPhotos.streamVideo). Never with a
+// `member`: another server's videos answer 404 here.
 router.get('/:token/photos/:albumId/:assetId/video', async (req, res) => {
     const { token, albumId, assetId } = req.params;
     try {

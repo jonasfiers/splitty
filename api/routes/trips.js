@@ -25,13 +25,15 @@ const NAME_LOOKUP_MS = 10000;
 // Signed file links (5 minutes): fileLinks.js.
 const { verifyFileLink, withFileLinks } = require('../fileLinks');
 
-// Photo links (tripPhotos.js): one signature per album per day, so the
-// browser's cache keeps the thumbnails all day. Valid two days, so a page
-// opened before midnight keeps working. Own derived key, as above.
+// Photo links (tripPhotos.js): one signature per album, member and day, so
+// the browser's cache keeps the thumbnails all day. Valid two days, so a page
+// opened before midnight keeps working. Own derived key, as above. `sub`, the
+// member it was made for, is what lets another server's videos play (and
+// counts against that member's stream limit); follow links never have one.
 const photoLinkSecret = () => `${process.env.JWT_SECRET}:trip-photo`;
-const photoSig = albumId => {
+const photoSig = (albumId, userId) => {
     const day = Math.floor(Date.now() / 86_400_000) * 86_400;
-    return jwt.sign({ alb: albumId, iat: day, exp: day + 2 * 86_400 }, photoLinkSecret());
+    return jwt.sign({ alb: albumId, sub: userId, iat: day, exp: day + 2 * 86_400 }, photoLinkSecret());
 };
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
@@ -239,10 +241,13 @@ router.get('/photos/:albumId/:assetId/:size', async (req, res, next) => {
 });
 
 // ── PUBLIC: a video of a trip's album, same signed link, streamed ──
+// The member in the link (`sub`) is passed on: another server's videos play
+// only for a member (tripPhotos.streamVideo).
 router.get('/photos/:albumId/:assetId/video', async (req, res) => {
     const { albumId, assetId } = req.params;
+    let claim;
     try {
-        const claim = jwt.verify(String(req.query.sig || ''), photoLinkSecret());
+        claim = jwt.verify(String(req.query.sig || ''), photoLinkSecret());
         if (claim.alb !== albumId) return res.status(403).end();
     } catch {
         return res.status(403).end();
@@ -250,9 +255,11 @@ router.get('/photos/:albumId/:assetId/video', async (req, res) => {
     try {
         const album = await tripPhotos.albumForThumbnail(albumId);
         if (!album) return res.status(404).end();
-        await tripPhotos.streamVideo(album, assetId, req, res, 'private, max-age=86400');
+        await tripPhotos.streamVideo(album, assetId, req, res, 'private, max-age=86400', { member: typeof claim.sub === 'string' ? claim.sub : null });
     } catch (err) {
         if (res.headersSent) return res.destroy();
+        // Too many videos at once: said plainly, worth a retry shortly.
+        if (err instanceof tripPhotos.PhotoError && err.status === 429) return res.status(429).set('Retry-After', '10').json({ error: err.message });
         if (err instanceof tripPhotos.PhotoError) return res.status(err.status).end();
         console.error('[photos] video:', err);
         res.status(500).end();
@@ -292,18 +299,18 @@ router.get('/:id/photos', async (req, res) => {
     try {
         const result = await tripPhotos.tripPhotos(req.params.id, req.user.id);
         if (!result) return res.status(404).json({ error: 'Trip not found' });
-        const sigs = new Map(result.albums.map(a => [a.id, photoSig(a.id)]));
+        const sigs = new Map(result.albums.map(a => [a.id, photoSig(a.id, req.user.id)]));
         res.json({
             enabled: true,
             // Links to other Immich servers are accepted (IMMICH_EXTERNAL=on).
             otherServers: tripPhotos.externalOn(),
             albums: result.albums,
-            photos: result.photos.map(p => ({
+            // Members play every video, another server's too (since 2026-12-13).
+            photos: result.photos.map(({ external, ...p }) => ({ // eslint-disable-line no-unused-vars
                 ...p,
                 thumb: `/trips/photos/${p.album}/${p.id}/thumbnail?sig=${sigs.get(p.album)}`,
                 preview: `/trips/photos/${p.album}/${p.id}/preview?sig=${sigs.get(p.album)}`,
-                // `still`: another server's video, shown as its still only.
-                ...(p.video && !p.still ? { play: `/trips/photos/${p.album}/${p.id}/video?sig=${sigs.get(p.album)}` } : {}),
+                ...(p.video ? { play: `/trips/photos/${p.album}/${p.id}/video?sig=${sigs.get(p.album)}` } : {}),
             })),
         });
     } catch (err) { photoError(res, err, 'list'); }

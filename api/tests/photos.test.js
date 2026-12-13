@@ -2,8 +2,9 @@
 // (2026-12-03): Jonas's own Immich (a plain-http fake, as over the LAN) works
 // exactly as before, and an album on another Immich server (an https fake
 // with a certificate from the tests' own CA) only when IMMICH_EXTERNAL=on,
-// with its key kept on the server, its videos as stills, bad answers refused,
-// and the switch checked again on every read.
+// with its key kept on the server, its videos played for members only (stills
+// on follow links), bad answers refused, and the switch checked again on
+// every read.
 //
 // The "other server" is on 127.0.0.1, which the API's address check refuses.
 // The API reaches it through the test hatch (externalImmich.js testHatch):
@@ -34,7 +35,9 @@ const EXT_ALBUM = album({
     // Ids that are not UUIDs would end up in Splitty's URLs: dropped.
     extraIds: ['../../../api/users', 'not-a-uuid', '00000000-0000-4000-8000-00000000002x'],
 });
-const REDIRECT = U(91), SVG = U(92), BIG = U(93);
+const REDIRECT = U(91), SVG = U(92), BIG = U(93), HANGING_VIDEO = U(94), HTML_VIDEO = U(95);
+// Streams of HANGING_VIDEO: open now, and closed so far (by Splitty).
+const hanging = { open: 0, closed: 0 };
 
 let certs, own, ext, ann, bob, cas, g, tripId, otherTripId, ownAlbumId, extAlbumId;
 before(async () => {
@@ -62,6 +65,14 @@ before(async () => {
             [REDIRECT]: (req, res) => { res.writeHead(302, { location: `${own.url}/api/assets/${U(11)}/thumbnail?key=OWNKEY&size=preview`, 'content-type': 'image/webp' }); res.end(); },
             [SVG]: (req, res) => { res.writeHead(200, { 'content-type': 'image/svg+xml' }); res.end('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'); },
             [BIG]: (req, res) => { res.writeHead(200, { 'content-type': 'image/webp', 'content-length': String(3 * 1024 * 1024) }); res.end(Buffer.alloc(3 * 1024 * 1024)); },
+            // A video that starts and never finishes, as one being watched.
+            [HANGING_VIDEO]: (req, res) => {
+                hanging.open++;
+                req.on('close', () => { hanging.open--; hanging.closed++; });
+                res.writeHead(206, { 'content-type': 'video/quicktime', 'content-range': 'bytes 0-999999/1000000' });
+                res.write(Buffer.alloc(1000));
+            },
+            [HTML_VIDEO]: (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<script>alert(1)</script>'); },
         },
     });
     await setup({
@@ -88,7 +99,12 @@ after(async () => {
     if (certs) fs.rmSync(certs.dir, { recursive: true, force: true });
 });
 
-const raw = (url, headers = {}) => fetch(BASE + url, { headers });
+const raw = (url, headers = {}, signal) => fetch(BASE + url, { headers, signal });
+const waitFor = async (cond, ms = 5000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await new Promise(r => setTimeout(r, 25)); } };
+const photoSig = claims => {
+    const day = Math.floor(Date.now() / 86_400_000) * 86_400;
+    return require('jsonwebtoken').sign({ ...claims, iat: day, exp: day + 2 * 86_400 }, `${require('./helpers').testSecret()}:trip-photo`);
+};
 const extRequests = () => ext.requests.length;
 
 test('own Immich: added and read over the LAN exactly as before, videos play', async () => {
@@ -189,7 +205,7 @@ test('an album on another server: checked to be an Immich album, key kept on the
     assert.ok(!apiLog().includes('EXTKEY'));
 });
 
-test('its photos: through Splitty only, checked, videos as stills', async () => {
+test('its photos: through Splitty only, checked; videos play for members', async () => {
     const list = await bob.api.get(`/trips/${tripId}/photos`);
     assert.equal(list.status, 200);
     assert.equal(list.body.otherServers, true);
@@ -201,7 +217,7 @@ test('its photos: through Splitty only, checked, videos as stills', async () => 
     assert.deepEqual([odd.lat, odd.lon, odd.at], [null, -9.1, '2026-10-02T10:00'], 'an impossible latitude is dropped, an impossible offset read as 0');
     const video = list.body.photos.find(p => p.id === U(22));
     assert.equal(video.video, true);
-    assert.equal(video.play, undefined, 'no video stream from another server');
+    assert.ok(video.play, 'members play another server\'s videos');
     assert.ok(!JSON.stringify(list.body).includes('EXTKEY'));
 
     const photo = list.body.photos.find(p => p.id === U(21));
@@ -212,11 +228,6 @@ test('its photos: through Splitty only, checked, videos as stills', async () => 
         assert.match(res.headers.get('content-security-policy'), /sandbox/);
         assert.equal(res.headers.get('content-length'), String((await res.clone().arrayBuffer()).byteLength), 'the length of what was read in full');
     }
-    // The video route of another server's album answers nothing.
-    const videoUrl = video.thumb.replace('/thumbnail?', '/video?');
-    assert.equal((await raw(videoUrl)).status, 404);
-    assert.ok(!ext.requests.some(r => r.path.includes('/video')), 'never asked for a video');
-
     // A follow link: anonymous viewers get the photos, through Splitty.
     const link = (await ann.api.post(`/trips/${tripId}/follow-links`, { photos: 'all' })).body.link;
     const view = await client(null).get(`/follow/${link.token}`);
@@ -229,6 +240,85 @@ test('its photos: through Splitty only, checked, videos as stills', async () => 
     assert.equal(followThumb.status, 200);
     assert.equal(followThumb.headers.get('content-type'), 'image/webp');
     assert.ok(!JSON.stringify(view.body).includes('EXTKEY') && !JSON.stringify(view.body).includes('photos.example.org'));
+});
+
+test('its videos: follow viewers get stills and 404, members a Range stream through the guarded client', async () => {
+    // Follow link first: no play link, and the video route refuses, asking nothing.
+    const link = (await ann.api.post(`/trips/${tripId}/follow-links`, { photos: 'all' })).body.link;
+    const view = await client(null).get(`/follow/${link.token}`);
+    const shown = view.body.photos.find(p => p.id === U(22));
+    assert.ok(shown?.video && shown.play === undefined, JSON.stringify(shown));
+    const followVideo = shown.thumb.replace('/thumbnail', '/video');
+    assert.equal((await raw(followVideo)).status, 404);
+    assert.equal((await raw(followVideo, { range: 'bytes=0-' })).status, 404);
+    assert.ok(!ext.requests.some(r => r.path.includes('/video')), 'never asked for a video for a follow viewer');
+
+    // A member: 206 for a Range, the key only between Splitty and the server.
+    const play = (await bob.api.get(`/trips/${tripId}/photos`)).body.photos.find(p => p.id === U(22)).play;
+    const part = await raw(play, { range: 'bytes=1-2' });
+    assert.equal(part.status, 206);
+    assert.equal(await part.text(), 'P4');
+    assert.equal(part.headers.get('content-type'), 'video/mp4');
+    assert.equal(part.headers.get('content-range'), 'bytes 1-2/4');
+    assert.equal(part.headers.get('accept-ranges'), 'bytes');
+    assert.equal(part.headers.get('cache-control'), 'private, no-store');
+    assert.equal(part.headers.get('x-content-type-options'), 'nosniff');
+    const asked = ext.requests.at(-1);
+    assert.deepEqual([asked.path, asked.query.key, asked.headers.range, asked.headers.host], [`/api/assets/${U(22)}/video/playback`, 'EXTKEY', 'bytes=1-2', `photos.example.org:${ext.port}`]);
+    const whole = await raw(play);
+    assert.deepEqual([whole.status, await whole.text()], [200, 'MP4!']);
+    assert.equal((await raw(play, { range: 'bytes=9-' })).status, 416);
+    // Only one plain byte range is passed on.
+    await (await raw(play, { range: 'bytes=0-1,2-3' })).text();
+    assert.equal(ext.requests.at(-1).headers.range, undefined);
+
+    // A link without a member (made before 2026-12-13, or forged from a
+    // follow token), or for someone not on the trip: 404, nothing asked.
+    const before = extRequests();
+    const sigFree = play.replace(/sig=[^&]+/, `sig=${photoSig({ alb: extAlbumId })}`);
+    const outsider = play.replace(/sig=[^&]+/, `sig=${photoSig({ alb: extAlbumId, sub: cas.id })}`);
+    assert.equal((await raw(sigFree)).status, 404);
+    assert.equal((await raw(outsider)).status, 404);
+    assert.equal(extRequests(), before);
+
+    // What is not a video, or a redirect, is refused; the target never asked.
+    const ownBefore = own.requests.length;
+    assert.equal((await raw(play.replace(U(22), HTML_VIDEO))).status, 502);
+    assert.equal((await raw(play.replace(U(22), REDIRECT))).status, 502);
+    assert.equal(own.requests.length, ownBefore);
+    assert.ok(!apiLog().includes('EXTKEY'));
+    // And thumbnails are not shut out by those (streams never feed the breaker).
+    assert.equal((await raw(play.replace('/video?', '/thumbnail?'))).status, 200);
+});
+
+test('its videos: at most 3 streams per member (then 429); a viewer leaving closes the request to the server', async () => {
+    const playOf = async user => (await user.api.get(`/trips/${tripId}/photos`)).body.photos.find(p => p.id === U(22)).play.replace(U(22), HANGING_VIDEO);
+    const bobPlay = await playOf(bob), annPlay = await playOf(ann);
+    const watching = [];
+    for (let i = 0; i < 3; i++) {
+        const ctrl = new AbortController();
+        const res = await raw(bobPlay, { range: 'bytes=0-' }, ctrl.signal);
+        assert.equal(res.status, 206);
+        watching.push(ctrl);
+    }
+    await waitFor(() => hanging.open === 3);
+    const full = await raw(bobPlay);
+    assert.equal(full.status, 429);
+    assert.equal(full.headers.get('retry-after'), '10');
+    assert.match((await full.json()).error, /too many videos at once/);
+    assert.equal(hanging.open, 3, 'the fourth never reached the server');
+    // Another member is not held up by Bob's.
+    const annCtrl = new AbortController();
+    assert.equal((await raw(annPlay, {}, annCtrl.signal)).status, 206);
+    annCtrl.abort();
+    // Bob closes one: its request to the server is closed, and he can start another.
+    const closedBefore = hanging.closed;
+    watching.shift().abort();
+    await waitFor(() => hanging.closed >= closedBefore + 2 && hanging.open === 2);
+    const again = new AbortController();
+    assert.equal((await raw(bobPlay, {}, again.signal)).status, 206);
+    for (const c of [...watching, again]) c.abort();
+    await waitFor(() => hanging.open === 0);
 });
 
 test('a slow album on another server never holds up the trip: deadline, then shown as unavailable', async () => {

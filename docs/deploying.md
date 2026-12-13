@@ -486,8 +486,8 @@ links from *other* Immich servers on the internet (a friend's), through
 global unicast (no LAN, no tailnet 100.64/10, no loopback/link-local/ULA, ...), the socket
 is pinned to the checked addresses (no DNS rebinding), redirects are refused, answers are
 type- and size-checked, with timeouts, concurrency limits (8 in total, 3 per server), a
-per-server circuit breaker and 10 add attempts per user per 15 minutes. Their videos are
-shown as stills, never streamed. Read the module's header before changing any of it.
+per-server circuit breaker and 10 add attempts per user per 15 minutes. Read the module's
+header before changing any of it.
 
 - **Switch:** `IMMICH_EXTERNAL=on` in `/etc/splitty-api.env`, then restart the API. Any
   other value (or none) is off. It is checked when an album is added *and* on every read,
@@ -509,6 +509,16 @@ shown as stills, never streamed. Read the module's header before changing any of
   a trip's albums are read side by side, so own-Immich albums never wait on it. Images are
   read whole (within 2 MB / 10 MB) before they are sent on, so a slow browser holds no
   connection to the other server; at most 8 at once, so at most ~80 MB in memory.
+- **Videos (since 2026-12-13):** play for trip **members** only, streamed through the same
+  guarded client (`stream()`: only `GET /api/assets/<uuid>/video/playback` with key/slug,
+  one plain `Range` passed on, `video/*` only, safe headers only, `Cache-Control: private,
+  no-store`). Follow-link viewers get stills and 404 on the video route: the member route's
+  signed link carries the member (`sub`), checked to be on the trip; the follow route has
+  none. Limits: 6 streams in total, 4 per server, 3 per member (then 429 "too many videos",
+  `Retry-After: 10`), own sockets and slots (never a thumbnail's), cut after 30 s without a
+  byte moving, 15 min or 1 GiB per answer (the player resumes with a Range). Streams
+  respect an open breaker but never count towards it. The other server's reverse proxy
+  must allow `GET /api/assets/<uuid>/video/playback` too.
 - **Errors:** members see one message for every failure on the way (DNS, refused address,
   closed port, bad certificate, redirect, timeout, non-Immich answer), so Splitty can not be
   used to probe which addresses answer on 443. The reason is logged (`[photos] https://host:
