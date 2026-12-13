@@ -44,6 +44,14 @@ loads under the Node ABI it was built or prebuilt for.
   `scripts/node-upgrade.sh qa` → `scripts/test-api.sh` → vzdump CT104 → `scripts/node-upgrade.sh prod`;
   `scripts/node-upgrade.sh devbox` → the web gates. It checks the sha256 and bcrypt under the new Node before
   swapping, health-checks after, and puts the old Node back by itself on failure (rollback tested 2026-12-09).
+- **Upgrading Neo4j** (official tarball in `/opt/neo4j-<version>`, JDK `/opt/java21`; the daily report says when):
+  `scripts/neo4j-upgrade.sh qa` → check QA → `scripts/neo4j-upgrade.sh prod` (takes the vzdump of CT104 itself).
+  Without a version it takes the newest calendar release; `--dry-run` downloads, verifies and builds the new dir,
+  then removes it (nothing stops). It checks the sha256, takes APOC from the tarball's `labs/`, appends our
+  `# --- local settings` block to the new default `neo4j.conf`, copies `data/` (the old dir stays untouched),
+  and gates on equal node/relationship counts, `apoc.version()`, `/health` and `api-live-check.js`. A failing
+  Neo4j gate puts the old unit and dir back by itself (rollback tested on QA 2026-12-13 with `NEO4J_UPGRADE_TEST_FAIL=1`);
+  one previous version dir is kept. API downtime under 1 min (QA and prod, 2026-12-13).
 
 Installing `node_modules` on devbox and copying the tree to CT104 would ship a
 `bcrypt.node` for the wrong ABI, and `splitty-api.service` would fail to
