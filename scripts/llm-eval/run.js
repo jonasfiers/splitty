@@ -6,9 +6,9 @@
 // which expected fields came out right, and how long the model took.
 // Manual, not a deploy gate: the model answers differ a little between runs.
 //
-//   LLM_URL=https://llm.home.jonasfiers.eu node scripts/llm-eval/run.js [case-id ...]
+//   LLM_URL=https://llm.example.org node scripts/llm-eval/run.js [case-id ...]
 //
-// Run it from a machine allowed to reach llm.home (CT104/CT116 once their
+// Run it from a machine allowed to reach that host (CT104/CT116 once their
 // firewall allows it). One case at a time, as the API does: the model is
 // shared with Home Assistant's voice assistant. Exit 1 when a check fails.
 const path = require('node:path');
@@ -45,7 +45,7 @@ function check(field, want, { prefill, filled, flags }) {
 }
 
 async function main() {
-    if (!process.env.LLM_URL) { console.error('Set LLM_URL (e.g. https://llm.home.jonasfiers.eu).'); process.exit(2); }
+    if (!process.env.LLM_URL) { console.error('Set LLM_URL (e.g. https://llm.example.org).'); process.exit(2); }
     const only = process.argv.slice(2);
     let fields = 0, failed = 0, totalMs = 0, runs = 0;
     for (const c of cases.filter(x => !only.length || only.includes(x.id))) {

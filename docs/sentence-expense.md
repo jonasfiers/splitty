@@ -36,9 +36,9 @@ not place listed at the top. The user checks and saves as usual: the model never
   sentence, prompt and answer are never logged or stored.
 
 ## Settings (API env file)
-- `LLM_URL=https://llm.home.jonasfiers.eu` switches it on; unset = off for everyone.
+- `LLM_URL=https://llm.example.org` switches it on; unset = off for everyone.
 - `LLM_TIMEOUT_MS` (optional, default 20000); the API tests set it low.
-- Needs the API container's firewall to allow 443 out to llm.home and CT115 to let it in (coordinator).
+- Needs the API container's firewall to allow 443 out to that host, and that host to let it in.
 
 ## Tests
 - `api/tests/sentenceExpense.test.js` (the mapping, no model) and `api/tests/sentence.test.js` (through the API with a
@@ -46,7 +46,7 @@ not place listed at the top. The user checks and saves as usual: the model never
 - Smoke: the admin variant of `/admin/me` and a canned answer in `web/smoke/server.mjs`; one step in `smoke.mjs`.
 
 ## Eval against the real model (manual, not a gate)
-`LLM_URL=https://llm.home.jonasfiers.eu node scripts/llm-eval/run.js [case-id ...]` from a machine allowed to reach
-llm.home. Runs the ~20 sentences in `scripts/llm-eval/sentences.json` through the real prompt, model and mapping for a
+`LLM_URL=https://llm.example.org node scripts/llm-eval/run.js [case-id ...]` from a machine allowed to reach
+that host. Runs the ~20 sentences in `scripts/llm-eval/sentences.json` through the real prompt, model and mapping for a
 fixed made-up group (Anna/Bram/Chloé Test, two Annas, EUR/USD/JPY/TWD, today = Thursday 2026-12-10) and prints per
 field ok/FAIL and the time per sentence. `VERBOSE=1` prints every result. One sentence at a time (the model is shared).

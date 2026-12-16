@@ -498,7 +498,7 @@ header before changing any of it.
   (`journalctl -u splitty-api | grep 'reads from'`) and when one misbehaves; never the key.
 - **Home addresses that are "global":** the home IPv6 prefix and the router's public IPv4
   pass the classifier, so `IMMICH_EXTERNAL_DENY` is **required** (comma-separated addresses
-  or CIDRs, IPv4 written as IPv4, e.g. `2a02:a03f:ea71:7c00::/56,<WAN IPv4>`). Unset, empty
+  or CIDRs, IPv4 written as IPv4, e.g. `2001:db8:12:3400::/56,<WAN IPv4>`). Unset, empty
   or with one malformed entry, other servers stay **off** whatever `IMMICH_EXTERNAL` says
   (logged at start). On top of it the API refuses the /64 of each of the host's own global
   IPv6 addresses (and any global IPv4 it has), read at start and logged
