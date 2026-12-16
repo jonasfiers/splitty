@@ -1,5 +1,6 @@
 const router = require('express').Router()
 const pushService = require('../pushService')
+const { isSubscription } = require('../pushHosts')
 
 router.get('/vapid-key', (req, res) => {
     res.json({ publicKey: process.env.VAPID_PUBLIC_KEY })
@@ -7,7 +8,11 @@ router.get('/vapid-key', (req, res) => {
 
 router.post('/subscribe', async (req, res) => {
     try {
-        await pushService.saveSubscription(req.user.id, req.body.subscription)
+        const subscription = req.body?.subscription
+        if (!isSubscription(subscription)) return res.status(400).json({ error: 'This browser’s push service isn’t supported.' })
+        if (!(await pushService.saveSubscription(req.user.id, subscription))) {
+            return res.status(409).json({ error: 'Notifications are already on for too many devices.' })
+        }
         res.json({ success: true })
     } catch (err) {
         res.status(500).json({ error: err.message })

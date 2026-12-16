@@ -1,5 +1,11 @@
 const webpush = require('web-push')
 const driver = require('./neo4j')
+const { isPushEndpoint } = require('./pushHosts')
+
+// How long one send may wait on a silent push service before giving up.
+const SEND_TIMEOUT_MS = 10_000
+// Devices one account can have subscribed; dead ones are removed on sending.
+const MAX_SUBSCRIPTIONS = 20
 
 webpush.setVapidDetails(
     process.env.VAPID_EMAIL,
@@ -8,13 +14,18 @@ webpush.setVapidDetails(
 )
 
 const pushService = {
+    // The caller has checked the subscription (pushHosts.isSubscription).
+    // False when the account has too many devices already.
     saveSubscription: async (userId, subscription) => {
-        await driver.executeQuery(
+        const { records } = await driver.executeQuery(
             `MATCH (u:User {id: $userId})
+             WHERE COUNT { (u)-[:HAS_SUBSCRIPTION]->(o:PushSubscription) WHERE o.endpoint <> $endpoint } < $max
              MERGE (u)-[:HAS_SUBSCRIPTION]->(s:PushSubscription {endpoint: $endpoint})
-             SET s.keys = $keys, s.active = true`,
-            { userId, endpoint: subscription.endpoint, keys: JSON.stringify(subscription.keys) }
+             SET s.keys = $keys, s.active = true
+             RETURN s.active AS active`,
+            { userId, endpoint: subscription.endpoint, keys: JSON.stringify(subscription.keys), max: MAX_SUBSCRIPTIONS }
         )
+        return records.length > 0
     },
 
     deleteSubscription: async (userId, endpoint) => {
@@ -50,7 +61,7 @@ const pushService = {
 
     notifyGroupMembers: async (groupId, excludeUserId, payload) => {
         try {
-            const { records } = await driver.executeQuery(
+            const { records: found } = await driver.executeQuery(
                 `MATCH (g:Group {id: $groupId})<-[:MEMBER_OF]-(u:User)
                  WHERE u.id <> $excludeUserId
                  MATCH (u)-[:HAS_SUBSCRIPTION]->(s:PushSubscription {active: true})
@@ -58,6 +69,9 @@ const pushService = {
                 { groupId, excludeUserId }
             )
 
+            // Checked again here: one stored before the check on saving existed.
+            const records = found.filter(r => isPushEndpoint(r.get('endpoint')))
+            if (records.length < found.length) console.warn(`[push] skipped ${found.length - records.length} subscription(s) not on a known push service`)
             console.log(`[push] ${records.length} subscription(s) found for group ${groupId}`)
             if (records.length === 0) return
 
@@ -86,6 +100,7 @@ const pushService = {
                     return webpush.sendNotification(sub, body, {
                         urgency: 'high',
                         TTL: 3600,
+                        timeout: SEND_TIMEOUT_MS,
                         ...(topic && { topic })
                     })
                 })
