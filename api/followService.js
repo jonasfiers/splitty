@@ -14,7 +14,8 @@
 // - Titles, times and places of the rest; never booking references, notes,
 //   links, files, documents, flight numbers, money or who else is going.
 // - The sharer's first name ("Follow Jonas's trip").
-// - Photos near a stay on the stay's rounded pin, not where they were taken.
+// - Photos near the stay someone is in now on its rounded pin, not where they
+//   were taken (followRules.js); after check-out where they were taken.
 // - Photos of the trip's linked Immich albums, up to today, as the link says:
 //   all, only the ones starred in Immich (favourites), or none.
 // - Once the trip has ended (2026-11-25), or at once for a kept link, the page
@@ -33,7 +34,7 @@ const tripPhotos = require('./tripPhotos');
 const { townAt } = require('./geocodeService');
 const { zoneAt } = require('./timeZone');
 const { categoryServiceNeo4j } = require('./crudService');
-const { photoMode, pickPhotos, pickCover, hideNearStays, summarize } = require('./followRules');
+const { photoMode, pickPhotos, pickCover, staysNow, hideNearStays, summarize } = require('./followRules');
 
 const EXPIRES_AFTER_DAYS = 30;
 const MAX_LINKS = 5; // per trip
@@ -294,9 +295,13 @@ async function buildView(token) {
             all.push(...list);
             albums.push({ cover: tripPhotos.coverOf(album), photos: list });
         });
-        const stayPins = outPlaces.filter(p => p.approximate);
-        photos = pickPhotos(all, link.photos, today).map(p => hideNearStays(p, stayPins));
-        cover = hideNearStays(pickCover(albums, link.photos, today), stayPins);
+        const now = new Set(staysNow(shownItems, today).map(i => i.placeId));
+        const stayPins = outPlaces.filter(p => now.has(p.id));
+        // At their exact places only: one at a stay's place shows just the town.
+        const activities = shownItems.filter(i => i.kind === 'activity' && i.placeId && !stayPlaceIds.has(i.placeId))
+            .map(i => ({ start: i.start, end: i.end, lat: placeById.get(i.placeId)?.lat, lon: placeById.get(i.placeId)?.lon }));
+        photos = pickPhotos(all, link.photos, today).map(p => hideNearStays(p, stayPins, activities));
+        cover = hideNearStays(pickCover(albums, link.photos, today), stayPins, activities);
     }
 
     let kindColours = {};

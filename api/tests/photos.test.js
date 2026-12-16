@@ -242,10 +242,12 @@ test('its photos: through Splitty only, checked; videos play for members', async
     assert.ok(!JSON.stringify(view.body).includes('EXTKEY') && !JSON.stringify(view.body).includes('photos.example.org'));
 });
 
-test('a follow link puts photos near a stay on the stay\'s rounded pin; members keep the exact spot', async () => {
+test('a follow link puts photos near tonight\'s stay on its rounded pin until check-out; members keep the exact spot', async () => {
+    const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
     const fresh = async () => {
         const link = (await ann.api.post(`/trips/${tripId}/follow-links`, { photos: 'all' })).body.link;
         const { body } = await client(null).get(`/follow/${link.token}`);
+        await ann.api.del(`/trips/${tripId}/follow-links/${link.token}`); // a trip takes only so many
         return { body, photo: body.photos.find(p => p.id === U(21)) };
     };
     const before = await fresh();
@@ -254,9 +256,9 @@ test('a follow link puts photos near a stay on the stay\'s rounded pin; members 
     await run(
         `MATCH (t:Trip {id: $tripId})
          CREATE (p:Place {id: 'stay-place', name: 'SECRET-HOTEL', lat: 38.7051, lon: -9.1101, town: 'Lisbon', townAt: '38.7051,-9.1101'})-[:PLACE_OF]->(t)
-         CREATE (i:TripItem:Stay {id: 'stay-item', title: 'SECRET-HOTEL', start: $start, end: $start})-[:PART_OF]->(t)
+         CREATE (i:TripItem:Stay {id: 'stay-item', title: 'SECRET-HOTEL', start: $start, end: $end})-[:PART_OF]->(t)
          CREATE (i)-[:AT]->(p)`,
-        { tripId, start: `${new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10)}T15:00` }
+        { tripId, start: `${day(-5)}T15:00`, end: `${day(2)}T11:00` }
     );
     try {
         const { body, photo } = await fresh();
@@ -266,6 +268,10 @@ test('a follow link puts photos near a stay on the stay\'s rounded pin; members 
         assert.ok(!JSON.stringify(body).includes('SECRET-HOTEL'));
         const member = (await ann.api.get(`/trips/${tripId}/photos`)).body.photos.find(p => p.id === U(21));
         assert.deepEqual([member.lat, member.lon], [38.7, -9.1]);
+        await run("MATCH (i:TripItem {id: 'stay-item'}) SET i.end = $end", { end: `${day(-2)}T11:00` });
+        const later = await fresh();
+        assert.deepEqual([later.photo.lat, later.photo.lon], [38.7, -9.1], 'checked out: where it was taken');
+        assert.ok(!JSON.stringify(later.body).includes('38.7051'), 'the stay itself stays rounded');
     } finally {
         await run("MATCH (n) WHERE n.id IN ['stay-place', 'stay-item'] DETACH DELETE n");
     }

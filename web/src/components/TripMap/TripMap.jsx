@@ -8,6 +8,7 @@ import { iconSvg } from '../../utils/icons.js'
 import Icon from '../Icon/Icon.jsx'
 import '../TripPhotos/TripPhotos.css'
 import { addBasemap, arcBetween, arrowIcon, arrowsAlong, keepFramed, mapOptions } from './mapParts.js'
+import { besidePins } from '../../utils/besidePins.js'
 
 // Places numbered in the order the trip reaches them: walk the items by start
 // time and number each place the first time it comes up (a journey reaches its
@@ -403,6 +404,9 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
     const layer = L.layerGroup().addTo(map)
     const draw = () => {
       layer.clearLayers()
+      const at = ll => map.project(ll, map.getZoom())
+      // Thumbnails lie under the pins: one on a pin is drawn beside it.
+      const taken = [...pins.current.values()].map(({ marker }) => at(marker.getLatLng()))
       const cells = new Map()
       for (const p of located) {
         const pt = map.project([p.lat, p.lon], map.getZoom())
@@ -414,12 +418,15 @@ function TripMap({ places, items: allItems, onOpenItem, highlight = null, onHove
         const first = group[0]
         const lat = group.reduce((t, p) => t + p.lat, 0) / group.length
         const lon = group.reduce((t, p) => t + p.lon, 0) / group.length
+        const point = at([lat, lon])
+        const [dx, dy] = besidePins(point, taken)
+        taken.push({ x: point.x + dx, y: point.y + dy })
         const marker = L.marker([lat, lon], {
           icon: L.divIcon({
             className: '',
             html: `<div class="photo-pin"><span class="photo-pin-img"><img src="/api${escapeAttr(first.thumb)}" alt="" loading="lazy"></span>${group.length > 1 ? `<span class="photo-pin-n">${group.length}</span>` : ''}</div>`,
             iconSize: [40, 40],
-            iconAnchor: [20, 20],
+            iconAnchor: [20 - dx, 20 - dy],
           }),
           zIndexOffset: -200,
           keyboard: true,

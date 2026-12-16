@@ -76,3 +76,27 @@ test('photos near a stay move to its pin; others, and those without a position, 
         assert.equal(hideNearStays({ lat, lon }, [pin]).lat, pin.lat);
     }
 });
+
+test('stays now: from check-in day to check-out day', () => {
+    const { staysNow } = require('../followRules');
+    const stay = (id, start, end) => ({ kind: 'stay', placeId: id, start, end });
+    const items = [stay('a', '2026-10-01T15:00', '2026-10-04T11:00'), stay('b', '2026-10-04T15:00', '2026-10-06T11:00'), stay('c', '2026-10-09T15:00', null),
+        { kind: 'activity', placeId: 'd', start: '2026-10-01T10:00', end: '2026-10-09T10:00' }];
+    const on = today => staysNow(items, today).map(i => i.placeId).join();
+    assert.deepEqual([on('2026-09-30'), on('2026-10-02'), on('2026-10-04'), on('2026-10-07'), on('2026-10-09'), on('2026-10-10')], ['', 'a', 'a,b', '', 'c', '']);
+});
+
+test('a photo of an activity near the stay keeps its spot: at its place, while it was on', () => {
+    const { hideNearStays } = require('../followRules');
+    const pins = [{ lat: 25.04, lon: 121.56 }];
+    const acts = [{ lat: 25.045, lon: 121.56, start: '2026-10-02T10:00', end: '2026-10-02T12:00' }, { lat: 25.035, lon: 121.56, start: '2026-10-02T15:00', end: null },
+        { lat: 25.03, lon: 121.56, start: '2026-10-02', end: null }, { lat: null, lon: null, start: '2026-10-02T08:00', end: null }];
+    const exact = (lat, at) => hideNearStays({ lat, lon: 121.5601, at }, pins, acts).lat === lat;
+    assert.equal(exact(25.0451, '2026-10-02T11:00'), true);
+    assert.equal(exact(25.0451, '2026-10-02T13:00'), false, 'after it');
+    assert.equal(exact(25.0551, '2026-10-02T11:00'), false, 'during it, elsewhere');
+    assert.equal(exact(25.0351, '2026-10-02T16:30'), true, 'no end: two hours');
+    assert.equal(exact(25.0351, '2026-10-02T17:30'), false);
+    assert.equal(exact(25.0301, '2026-10-02T11:00'), false, 'no time on the plan');
+    assert.equal(exact(25.0451, '2026-10-02'), false, 'no time on the photo');
+});
