@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 // Public: linked from the sign-in and register pages and from Profile.
 // Keep it true: when Splitty starts storing something new, sending data to a
 // new service, or keeping something longer, update this page and its date.
-const UPDATED = '10 December 2026'
+const UPDATED = '16 December 2026'
 
 export default function PrivacyPage() {
   const { token } = useAuth()
