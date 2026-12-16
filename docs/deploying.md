@@ -238,6 +238,14 @@ the whole rollback path can be exercised against production on demand:
 This performs a **real** deploy and then rolls it back. The simulation is
 lifted before the post-rollback verification, so the final checks are honest.
 
+### The app cannot change its own code
+
+After `npm ci` (run as `splitty`, so no install script runs as root) the new directory is
+handed to root, and `splitty-api.service` lists only the upload directory and the deletion
+list in `ReadWritePaths`. A compromised API can therefore not plant code that survives a
+restart. Anything new the API has to write goes in its own directory under `/var/lib`, with
+a `ReadWritePaths` line, never in `/opt/splitty-api`.
+
 ## npm ci vs npm install
 
 This repo is an **npm workspaces** monorepo. The lockfile that matters is

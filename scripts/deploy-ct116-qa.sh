@@ -49,6 +49,12 @@ if [ "$DO_API" = true ]; then
   app_npm timeout 30 npm audit --omit=dev --fetch-timeout=15000 --fetch-retries=0 2>&1 \
     | sed 's/^/    [ct116]   audit: /' || log "npm audit reported findings or could not run (not fatal)"
 
+  # As in production: the code is root's, the app only reads it.
+  chown -R root:root "$APP.new"
+  chmod -R go-w "$APP.new"
+  unreadable="$(cd / && runuser -u splitty -- find "$APP.new" ! -readable 2>&1 || true)"
+  [ -z "$unreadable" ] || { log "the app user cannot read: $unreadable"; exit 1; }
+
   systemctl stop splitty-api 2>/dev/null || true
   rm -rf "$APP.prev"; [ -f "$APP/index.js" ] && mv "$APP" "$APP.prev" || rm -rf "$APP"
   mv "$APP.new" "$APP"

@@ -171,6 +171,14 @@ case "$cmd" in
       npm_config_cache="${NPM_HOME}/.npm" npm audit --omit=dev --fetch-timeout=15000 --fetch-retries=0 2>&1 \
       | sed 's/^/    [ct104]   audit: /' || log "npm audit reported findings or could not run (not fatal)"
 
+    # npm ran as the app user; from here the code is root's, so a compromised
+    # API cannot rewrite what it runs (its unit has no write access here either).
+    chown -R root:root "$NEW"
+    chmod -R go-w "$NEW"
+    unreadable="$(cd / && runuser -u "$APP_USER" -- find "$NEW" ! -readable 2>&1 || true)"
+    [ -z "$unreadable" ] || die "the app user cannot read: $unreadable"
+    log "code owned by root, readable by $APP_USER"
+
     log "cutting over"
     systemctl stop "$SERVICE"
     rm -rf "${PREV}.old"
