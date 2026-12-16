@@ -23,6 +23,24 @@ const km = (a, b) => {
     return 2 * 6371 * Math.asin(Math.sqrt(h));
 };
 
+// Photos taken around a stay go on the stay's own rounded pin: their exact
+// spots would show where the stay is. Measured from the pin the link shows,
+// not from the stay itself, so the gap this leaves in the photos on the map
+// is centred on what is public already. The pin is at most 1.6 km from the
+// stay (rounded to 0.02°), so 2 km always covers the stay and 400 m around it.
+const NEAR_STAY_KM = 2;
+function hideNearStays(photo, pins) {
+    if (!photo) return photo;
+    if (photo.lat == null || photo.lon == null) return { ...photo, lat: null, lon: null }; // half a position is no use, but tells
+    let nearest = null, least = NEAR_STAY_KM;
+    for (const pin of pins) {
+        if (pin.lat == null || pin.lon == null) continue;
+        const d = km(photo, pin);
+        if (d <= least) { nearest = pin; least = d; }
+    }
+    return nearest ? { ...photo, lat: nearest.lat, lon: nearest.lon } : photo;
+}
+
 // "22 days · 9 towns · 3,100 km · 412 photos": days so far (all of them once
 // it has ended), the towns slept in, the journeys' straight-line distance
 // (from exact places; only the total leaves the server), and the photos.
@@ -56,4 +74,4 @@ function pickCover(albums, mode, today) {
     return null;
 }
 
-module.exports = { PHOTO_MODES, photoMode, pickPhotos, pickCover, summarize };
+module.exports = { PHOTO_MODES, photoMode, pickPhotos, pickCover, hideNearStays, summarize };

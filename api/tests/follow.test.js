@@ -58,3 +58,21 @@ test('cover: the first album cover chosen in Immich, up to today, even with favo
     assert.equal(pickCover(albums, 'none', '2026-11-20'), null);
     assert.equal(pickCover([albums[0]], 'all', '2026-11-20'), null, 'no cover: the page uses the first photo');
 });
+
+test('photos near a stay move to its pin; others, and those without a position, do not', () => {
+    const { hideNearStays } = require('../followRules');
+    const pins = [{ lat: 25.04, lon: 121.56 }, { lat: 25.06, lon: 121.56 }, { lat: null, lon: null }];
+    const at = (lat, lon) => { const p = hideNearStays({ id: 'x', lat, lon }, pins); return [p.id, p.lat, p.lon]; };
+    assert.deepEqual(at(25.0412, 121.5634), ['x', 25.04, 121.56]);
+    assert.deepEqual(at(25.0521, 121.5601), ['x', 25.06, 121.56], 'between two: the nearest');
+    assert.deepEqual(at(25.0579, 121.5781), ['x', 25.06, 121.56], '1.8 km away');
+    assert.deepEqual(at(25.0801, 121.5601), ['x', 25.0801, 121.5601], '2.2 km away');
+    assert.deepEqual(at(null, 121.5634), ['x', null, null], 'half a position goes');
+    assert.equal(hideNearStays(null, pins), null); // no cover
+    // Wherever the stay is, its rounded pin is close enough to cover it.
+    for (let i = 0; i < 2000; i++) {
+        const lat = (i * 0.0713) % 80 - 40, lon = (i * 0.1377) % 360 - 180;
+        const pin = { lat: Math.round(lat * 50) / 50, lon: Math.round(lon * 50) / 50 };
+        assert.equal(hideNearStays({ lat, lon }, [pin]).lat, pin.lat);
+    }
+});

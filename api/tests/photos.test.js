@@ -242,6 +242,35 @@ test('its photos: through Splitty only, checked; videos play for members', async
     assert.ok(!JSON.stringify(view.body).includes('EXTKEY') && !JSON.stringify(view.body).includes('photos.example.org'));
 });
 
+test('a follow link puts photos near a stay on the stay\'s rounded pin; members keep the exact spot', async () => {
+    const fresh = async () => {
+        const link = (await ann.api.post(`/trips/${tripId}/follow-links`, { photos: 'all' })).body.link;
+        const { body } = await client(null).get(`/follow/${link.token}`);
+        return { body, photo: body.photos.find(p => p.id === U(21)) };
+    };
+    const before = await fresh();
+    assert.deepEqual([before.photo.lat, before.photo.lon], [38.7, -9.1], 'no stay: where it was taken');
+    // The town is already known, so nothing is looked up.
+    await run(
+        `MATCH (t:Trip {id: $tripId})
+         CREATE (p:Place {id: 'stay-place', name: 'SECRET-HOTEL', lat: 38.7051, lon: -9.1101, town: 'Lisbon', townAt: '38.7051,-9.1101'})-[:PLACE_OF]->(t)
+         CREATE (i:TripItem:Stay {id: 'stay-item', title: 'SECRET-HOTEL', start: $start, end: $start})-[:PART_OF]->(t)
+         CREATE (i)-[:AT]->(p)`,
+        { tripId, start: `${new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10)}T15:00` }
+    );
+    try {
+        const { body, photo } = await fresh();
+        const pin = body.places.find(p => p.id === 'stay-place');
+        assert.deepEqual([pin?.name, pin?.lat, pin?.lon], ['Lisbon', 38.7, -9.12], JSON.stringify(body.places));
+        assert.deepEqual([photo.lat, photo.lon], [38.7, -9.12]);
+        assert.ok(!JSON.stringify(body).includes('SECRET-HOTEL'));
+        const member = (await ann.api.get(`/trips/${tripId}/photos`)).body.photos.find(p => p.id === U(21));
+        assert.deepEqual([member.lat, member.lon], [38.7, -9.1]);
+    } finally {
+        await run("MATCH (n) WHERE n.id IN ['stay-place', 'stay-item'] DETACH DELETE n");
+    }
+});
+
 test('its videos: follow viewers get stills and 404, members a Range stream through the guarded client', async () => {
     // Follow link first: no play link, and the video route refuses, asking nothing.
     const link = (await ann.api.post(`/trips/${tripId}/follow-links`, { photos: 'all' })).body.link;
