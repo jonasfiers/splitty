@@ -48,7 +48,11 @@ done
 
 echo "backup-neo4j: $(date +%F_%T) using NEO4J_HOME=$NEO4J_HOME"
 
+# Root only: a dump is the whole database, also what was deleted since. The app's
+# own user has no business in here. (umask: the archives; chmod: the directory.)
+umask 077
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
 systemctl stop neo4j
 tar czf "$BACKUP_DIR/neo4j-$TIMESTAMP.tar.gz" -C "$NEO4J_HOME/data" .
