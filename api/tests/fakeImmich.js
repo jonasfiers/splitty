@@ -81,8 +81,17 @@ async function startFakeImmich({ tls = null, albums = [], special = {}, specialK
             if (special[m[1]]) return special[m[1]](req, res);
             if (!a.assets.some(x => x.id === m[1])) return json(404, { message: 'Not in this album' });
             if (m[2] === 'thumbnail') { res.writeHead(200, { 'content-type': 'image/webp', 'content-length': WEBP.length }); return res.end(WEBP); }
-            res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': 4 });
-            return res.end('MP4!');
+            // A tiny "video", with a single byte range as Immich answers it.
+            const VIDEO = 'MP4!';
+            const r = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+            if (r) {
+                const from = Number(r[1]), to = Math.min(r[2] === '' ? VIDEO.length - 1 : Number(r[2]), VIDEO.length - 1);
+                if (from > to) { res.writeHead(416, { 'content-range': `bytes */${VIDEO.length}` }); return res.end(); }
+                res.writeHead(206, { 'content-type': 'video/mp4', 'content-length': to - from + 1, 'content-range': `bytes ${from}-${to}/${VIDEO.length}`, 'accept-ranges': 'bytes' });
+                return res.end(VIDEO.slice(from, to + 1));
+            }
+            res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': VIDEO.length, 'accept-ranges': 'bytes' });
+            return res.end(VIDEO);
         }
         json(404, { message: 'No such endpoint' });
     };

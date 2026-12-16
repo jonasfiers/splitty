@@ -11,7 +11,8 @@ import './TripPhotos.css'
 // Photos of a trip, from Immich albums linked to it (api/tripPhotos.js). The
 // server passes every image through with a signed link, so Immich itself is
 // never contacted from here, whether the album is on Jonas's Immich or on
-// another Immich server (whose videos then show as stills only).
+// another Immich server. Videos play wherever the API gives a `play` link: for
+// members always; on a follow link not for another server's (a still there).
 
 // { enabled, albums, photos, reload } for a trip; nothing while offline.
 export function useTripPhotos(tripId, skip = false) {
@@ -361,7 +362,7 @@ export function AlbumsSheet({ tripId, albums, otherServers = false, onChanged, o
         <Field
           label="Add an Immich album"
           hint={'In Immich: open the album › Share › Create link, then paste the link here. Everyone on the trip sees its photos, with where and when they were taken.' +
-            (otherServers ? ' The album can be on any Immich server: Splitty’s server then fetches the photos from that server, which sees Splitty’s server, not who is looking. Videos from other servers show as a still.' : '')}
+            (otherServers ? ' The album can be on any Immich server: Splitty’s server then fetches the photos from that server, which sees Splitty’s server, not who is looking. Its videos play for the trip’s members; people following the trip see them as a still.' : '')}
         >
           <input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://…/share/…" required />
         </Field>

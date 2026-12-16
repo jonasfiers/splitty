@@ -19,9 +19,10 @@
 //   externalImmich.js (address checks, pinning, no redirects, caps, limits:
 //   read its header). Off unless IMMICH_EXTERNAL=on, checked both when adding
 //   an album and on every read, so switching it off stops all traffic to
-//   other servers at once. Their videos are shown as stills (not streamed),
-//   their data is checked more strictly (fetchPhotos), and they are re-read
-//   less often (FRESH_EXTERNAL_MS).
+//   other servers at once. Their videos play for trip members only (since
+//   2026-12-13, streamVideo); follow-link viewers get them as stills. Their
+//   data is checked more strictly (fetchPhotos), and they are re-read less
+//   often (FRESH_EXTERNAL_MS).
 
 const driver = require('./neo4j');
 const external = require('./externalImmich');
@@ -190,8 +191,9 @@ async function fetchPhotos(album, deadline = null) {
                 video: col.isImage ? !col.isImage[i] : false,
                 // Starred in Immich: a follow link can show only these.
                 favourite: !!col.isFavorite?.[i],
-                // Another server's videos are shown as stills (streamVideo).
-                ...(strict ? { still: true } : {}),
+                // Another server's: its videos play for members only, a
+                // follow link shows them as stills (streamVideo).
+                ...(strict ? { external: true } : {}),
             });
         }
     }
@@ -380,6 +382,17 @@ async function albumForThumbnail(albumId) {
     return records.length ? albumProps(records[0]) : null;
 }
 
+// Whether `userId` is (still) a member of the trip the album is on: checked
+// before another server's video is streamed, as a signed link lives two days.
+async function isAlbumMember(albumId, userId) {
+    if (typeof userId !== 'string' || !userId) return false;
+    const { records } = await driver.executeQuery(
+        `MATCH (:User {id: $userId})-[:MEMBER_OF]->(:Group)<-[:PLANNED_IN]-(:Trip)<-[:PHOTOS_OF]-(:PhotoAlbum {id: $albumId}) RETURN 1 AS ok LIMIT 1`,
+        { albumId, userId }
+    );
+    return records.length > 0;
+}
+
 // Immich's image response for one photo of the album (size thumbnail|preview).
 // Immich checks the photo is in the album the key is for.
 async function thumbnail(album, assetId, size) {
@@ -396,20 +409,26 @@ async function thumbnail(album, assetId, size) {
 // Range requests so the player can start at once and seek. Only the response
 // headers wait on the timeout; the body may take as long as the viewer
 // watches, and stops when they close the viewer.
+//
+// `member`: the user id from the member route's signed link. Another
+// server's videos play ONLY then (2026-12-13), and only while that user is
+// still on the trip: a stream holds a connection to someone's home server
+// for as long as one watches and can be gigabytes, so it is for the trip's
+// members, within externalImmich.js's stream limits (per user, per server,
+// in total). The follow route never passes `member`: its anonymous viewers
+// get those videos as stills (no `play` link), and 404 here.
 const VIDEO_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
-async function streamVideo(album, assetId, req, res, cacheControl) {
+const RANGE = /^bytes=\d*-\d*$/;
+async function streamVideo(album, assetId, req, res, cacheControl, { member = null } = {}) {
     if (!UUID.test(assetId)) throw new PhotoError('Not found', 404);
-    // Another server's videos are not streamed: a stream holds a connection
-    // for as long as someone watches and can be gigabytes, which anyone with
-    // a follow link could start many of. They show as stills instead.
-    if (album.origin) throw new PhotoError('Not found', 404);
+    if (album.origin) return streamExternalVideo(album, assetId, req, res, member);
     const qs = new URLSearchParams(authQuery(album));
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
     res.on('close', () => abort.abort());
     const headers = { accept: 'video/*' };
     const range = req.headers.range;
-    if (typeof range === 'string' && /^bytes=\d*-\d*$/.test(range)) headers.range = range;
+    if (typeof range === 'string' && RANGE.test(range)) headers.range = range;
     let upstream;
     try {
         upstream = await fetch(`${INTERNAL}/api/assets/${assetId}/video/playback?${qs}`, { signal: abort.signal, headers });
@@ -429,6 +448,36 @@ async function streamVideo(album, assetId, req, res, cacheControl) {
     res.set({ 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' });
     if (req.method === 'HEAD' || !upstream.body) { upstream.body?.cancel(); res.end(); return; }
     require('stream').Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
+}
+
+// Another server's video, for a member, through externalImmich.js's stream():
+// the same guarded connection as its photos, the video path template only,
+// strict Range, video/* only, the safe headers only, nothing kept (no-store,
+// and the body only passes through). The upstream request ends when the
+// viewer goes away.
+async function streamExternalVideo(album, assetId, req, res, member) {
+    if (!member || !(await isAlbumMember(album.id, member))) throw new PhotoError('Not found', 404);
+    if (!externalOn()) throw new PhotoError('Albums from other Immich servers are switched off on this server.', 503, { transient: true });
+    const range = typeof req.headers.range === 'string' && RANGE.test(req.headers.range) ? req.headers.range : null;
+    let upstream;
+    try {
+        upstream = await external.client().stream(album.origin, `/api/assets/${assetId}/video/playback`, authQuery(album), { range, owner: member });
+    } catch (err) {
+        if (!(err instanceof external.FetchError)) throw err;
+        if (err.status < 500) throw new PhotoError(err.message, err.status);
+        throw new PhotoError(UNREACHABLE, 502, { transient: err.status === 503 });
+    }
+    const { status, headers, body } = upstream;
+    // The viewer may be gone already (the request waited on the server).
+    if (res.destroyed || res.writableEnded) { body.destroy(); return; }
+    res.on('close', () => body.destroy());
+    res.status(status);
+    for (const h of VIDEO_HEADERS) if (headers[h]) res.set(h, headers[h]);
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (req.method === 'HEAD') { body.destroy(); res.end(); return; }
+    // Cut already (its first bytes went over the cap): nothing will end `res`.
+    if (body.destroyed) { res.destroy(); return; }
+    body.on('error', () => res.destroy()).pipe(res);
 }
 
 // For the public follow page (followService.js), which has checked its link

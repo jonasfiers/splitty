@@ -44,9 +44,16 @@
 //    deadline timers if Node reports nothing (see get()). No keep-alive, no
 //    proxy (see createClient).
 //
-// Videos are not fetched from other servers at all (tripPhotos.js shows them
-// as stills): a stream holds a connection for minutes, can be gigabytes, and
-// an anonymous follow-link viewer could start many.
+// Videos (stream(), 2026-12-13): the same request, lookup and checks, for one
+// path template only (/api/assets/<uuid>/video/playback), streamed instead of
+// read whole. Only trip MEMBERS get them (tripPhotos.js; follow-link viewers
+// still see stills), and they have limits of their own (LIMITS.streams*): their
+// own slots (a stream never takes a thumbnail's), refused with 429 when full
+// instead of queued, a stall timeout, an overall deadline and a byte cap per
+// answer (past it the connection is cut; the player asks again with a Range).
+// They respect the breaker (no stream to a server left alone) but never feed
+// it: a single broken video, a viewer leaving or a slow home upload mid-film
+// must not shut a server's thumbnails off for minutes.
 
 const dns = require('node:dns');
 const https = require('node:https');
@@ -401,13 +408,44 @@ const LIMITS = {
     bodyMs: 30_000,         // from the start until the whole body
     breakerFailures: 5,     // failures in a row that open the breaker
     breakerOpenMs: 5 * 60_000,
+    // Videos (stream): slots of their own, never queued (429 when full).
+    streams: 6,             // streams at once, in total
+    streamsPerOrigin: 4,    // ... from one server (a home upload is the limit)
+    streamsPerOwner: 3,     // ... for one user (a player overlaps two Range requests when seeking)
+    streamIdleMs: 30_000,   // no byte moved for this long (server stalled, or the viewer stopped reading): cut
+    streamMaxMs: 15 * 60_000, // one answer, start to end; the player resumes with a Range
+    streamBytes: 1024 ** 3, // bytes per answer (1 GiB); past it cut, the player resumes with a Range
 };
 
 // Content types a thumbnail may have. Never image/svg+xml (scripts) or
 // anything the browser would render as a document.
 const IMAGE_TYPES = ['image/jpeg', 'image/webp', 'image/png', 'image/avif', 'image/gif'];
 const JSON_TYPE = /^application\/json(\s*;.*)?$/i;
+const VIDEO_TYPE = /^video\/[a-z0-9][a-z0-9.+-]{0,63}$/;
 const API_PATH = /^\/api(\/[A-Za-z0-9-]{1,64}){1,4}$/;
+// The one path a stream may ask for.
+const VIDEO_PATH = /^\/api\/assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/video\/playback$/i;
+// The Range forms passed on (as for Jonas's own Immich): one plain byte range.
+const RANGE = /^bytes=\d{0,15}-\d{0,15}$/;
+
+// The headers of a video answer that are passed on to the browser, each in
+// its expected form only (anything else is left out).
+const VIDEO_HEADERS = {
+    'content-type': v => VIDEO_TYPE.test(v),
+    'content-length': v => /^\d{1,15}$/.test(v),
+    'content-range': v => /^bytes (\d{1,15}-\d{1,15}|\*)\/(\d{1,15}|\*)$/.test(v),
+    'accept-ranges': v => v === 'bytes' || v === 'none',
+    'last-modified': v => /^[A-Za-z0-9 ,:]{1,40}$/.test(v),
+    etag: v => /^(W\/)?"[\x21\x23-\x7e]{0,128}"$/.test(v),
+};
+function videoHeaders(headers) {
+    const out = {};
+    for (const [name, ok] of Object.entries(VIDEO_HEADERS)) {
+        const v = typeof headers[name] === 'string' ? headers[name].trim() : '';
+        if (v && ok(name === 'content-type' ? v.toLowerCase() : v)) out[name] = name === 'content-type' ? v.toLowerCase() : v;
+    }
+    return out;
+}
 
 // A client with its own limits and breaker. The module's default one is what
 // tripPhotos.js uses; the tests make their own, pointed at a local server.
@@ -425,6 +463,9 @@ const API_PATH = /^\/api(\/[A-Za-z0-9-]{1,64}){1,4}$/;
 function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits = LIMITS, hatch = HATCH, log = console } = {}) {
     const lookup = guardedLookup({ resolve, classify, deny, hatch });
     const agent = new https.Agent({ keepAlive: false, maxSockets: limits.perOrigin });
+    // Streams have their own (same settings): sockets held by videos must
+    // never make a thumbnail wait in the agent's queue.
+    const streamAgent = new https.Agent({ keepAlive: false, maxSockets: limits.streamsPerOrigin });
 
     // Slots: global and per origin, with a bounded queue.
     let active = 0;
@@ -460,6 +501,26 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
         });
     };
 
+    // Stream slots: separate from the ones above, and never queued (a player
+    // waiting in a queue is worse than a clear "try again").
+    const streams = { active: 0, perOrigin: new Map(), perOwner: new Map() };
+    const bump = (map, k, d) => { const n = (map.get(k) || 0) + d; if (n) map.set(k, n); else map.delete(k); };
+    const takeStream = (origin, owner) => {
+        const full = msg => new FetchError(msg, 429, { breaker: false, reason: 'stream slots full' });
+        if ((streams.perOwner.get(owner) || 0) >= limits.streamsPerOwner) throw full('You are playing too many videos at once; close one and try again.');
+        if (streams.active >= limits.streams || (streams.perOrigin.get(origin) || 0) >= limits.streamsPerOrigin) {
+            throw full('Too many videos are playing right now; try again in a moment.');
+        }
+        streams.active++;
+        bump(streams.perOrigin, origin, 1);
+        bump(streams.perOwner, owner, 1);
+    };
+    const giveBackStream = (origin, owner) => {
+        streams.active--;
+        bump(streams.perOrigin, origin, -1);
+        bump(streams.perOwner, owner, -1);
+    };
+
     // Circuit breaker per origin. Entries are forgotten once closed and
     // quiet for a while, so the map does not grow with every name tried.
     const breakers = new Map(); // origin -> { failures, openUntil, last }
@@ -491,18 +552,23 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
         if (s >= 300 && s < 400) throw new FetchError('That server answered with a redirect, which Splitty does not follow.', 502, { reason: `redirect ${s}` });
         if (s === 401 || s === 403) throw new FetchError('Immich refused the link: it may have been removed, expired, or have a password (not supported).', 410, { breaker: false });
         if (s === 404) throw new FetchError('Not found in Immich.', 404, { breaker: false });
-        if (s < 200 || s >= 300) throw new FetchError(`That Immich server answered ${s}.`, 502, { reason: `status ${s}` });
+        if (s === 416 && kind === 'video') throw new FetchError('Range not satisfiable.', 416, { breaker: false });
+        if (kind === 'video' ? s !== 200 && s !== 206 : s < 200 || s >= 300) throw new FetchError(`That Immich server answered ${s}.`, 502, { reason: `status ${s}` });
         const encoding = String(res.headers['content-encoding'] || 'identity').toLowerCase();
         if (encoding !== 'identity') throw new FetchError('That server sent an unexpected answer.', 502, { reason: `content-encoding ${encoding}` });
         const type = String(res.headers['content-type'] || '').toLowerCase();
-        if (kind === 'json' ? !JSON_TYPE.test(type) : !IMAGE_TYPES.includes(type.split(';')[0].trim())) {
-            throw new FetchError(kind === 'json' ? 'That does not look like an Immich server.' : 'That server sent something that is not a photo.', 502, { reason: `content-type ${type || 'none'}` });
+        const base = type.split(';')[0].trim();
+        if (kind === 'json' ? !JSON_TYPE.test(type) : kind === 'video' ? !VIDEO_TYPE.test(base) : !IMAGE_TYPES.includes(base)) {
+            const what = { json: 'That does not look like an Immich server.', image: 'That server sent something that is not a photo.', video: 'That server sent something that is not a video.' };
+            throw new FetchError(what[kind], 502, { reason: `content-type ${type || 'none'}` });
         }
+        // A video longer than the cap is not refused: it is cut at the cap
+        // (below), and the player asks for the rest with a Range.
         const length = res.headers['content-length'];
-        if (length !== undefined && (!/^\d{1,12}$/.test(length) || Number(length) > maxBytes)) {
+        if (length !== undefined && (!/^\d{1,15}$/.test(length) || (kind !== 'video' && Number(length) > maxBytes))) {
             throw new FetchError('That server sent too much.', 502, { reason: `content-length ${length}` });
         }
-        return type.split(';')[0].trim();
+        return base;
     }
 
     // Any error from the request, as a FetchError (TLS problems named).
@@ -524,12 +590,16 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
     // event that can end it (error, upgrade, close before an answer, an
     // aborted or oversized body) goes through the
     // same two functions, `fail` and `finish`, which do their work once.
-    async function get(origin, path, params, { kind = 'json', maxBytes = 4 * 1024 * 1024 } = {}) {
+    //
+    // kind 'video' (through stream() only): see stream().
+    async function get(origin, path, params, { kind = 'json', maxBytes = 4 * 1024 * 1024, range = null, owner = null } = {}) {
+        const video = kind === 'video';
         const hostname = hostnameOfOrigin(origin);
-        if (!API_PATH.test(path)) throw new FetchError('Not found', 404, { breaker: false, reason: 'path refused' });
+        if (!API_PATH.test(path) || (video && !VIDEO_PATH.test(path))) throw new FetchError('Not found', 404, { breaker: false, reason: 'path refused' });
+        if (video && (typeof owner !== 'string' || !owner)) throw new FetchError('Not found', 404, { breaker: false, reason: 'stream without an owner' });
         if (breakerOpen(origin)) throw new FetchError('That Immich server is not answering; Splitty tries again in a few minutes.', 503, { breaker: false });
         const pathAndQuery = `${path}?${new URLSearchParams(params)}`;
-        await acquire(origin);
+        if (video) takeStream(origin, owner); else await acquire(origin);
 
         return new Promise((resolve, reject) => {
             const started = Date.now();
@@ -537,19 +607,20 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
             const after = (ms, fn) => { const t = setTimeout(fn, Math.max(1, ms)); timers.add(t); return t; };
             let settled = false;   // the promise has been resolved or rejected
             let finished = false;  // the slot is given back, the breaker told
-            let req, res, socket;
+            let req, res, socket, body;
 
             // outcome: null = the server did its job; a FetchError = it did not
-            // (counted by the breaker if err.breaker).
+            // (counted by the breaker if err.breaker). Streams never touch the
+            // breaker (see the header); their failures are only logged.
             const finish = outcome => {
                 if (finished) return;
                 finished = true;
                 for (const t of timers) clearTimeout(t);
-                giveBack(origin);
-                if (outcome === null) succeeded(origin);
+                if (video) giveBackStream(origin, owner); else giveBack(origin);
+                if (outcome === null) { if (!video) succeeded(origin); }
                 else {
-                    failed(origin, outcome);
-                    if (outcome.breaker) log.warn(`[photos] ${origin}: ${outcome.reason}`);
+                    if (!video) failed(origin, outcome);
+                    if (outcome.breaker) log.warn(`[photos] ${origin}: ${video ? 'video: ' : ''}${outcome.reason}`);
                 }
             };
             const fail = err => {
@@ -562,12 +633,14 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
                 res?.destroy();
                 req?.destroy();
                 socket?.destroy();
+                body?.destroy(e);
             };
 
             // The whole exchange, body included, ends by this deadline. Bodies
             // are read into memory as they come (below), so only the server
-            // decides how long that takes.
-            after(limits.bodyMs, () => fail(late(res ? 'timeout (body)' : 'timeout (headers)')));
+            // decides how long that takes. A stream has a longer one, and a
+            // stall timeout once its body flows.
+            after(video ? limits.streamMaxMs : limits.bodyMs, () => fail(late(res ? 'timeout (body)' : 'timeout (headers)')));
             after(limits.headersMs, () => { if (!res) fail(late('timeout (headers)')); });
 
             try {
@@ -577,13 +650,18 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
                     port: hatch && hostname === hatch.hostname ? hatch.port : port,
                     path: pathAndQuery,
                     method: 'GET',
-                    agent,
+                    agent: video ? streamAgent : agent,
                     lookup,                     // the ONLY resolution: checked, then connected to
                     ...(ca ? { ca } : {}),
                     rejectUnauthorized: true,
                     minVersion: 'TLSv1.2',
                     maxHeaderSize: 16 * 1024,
-                    headers: { accept: kind === 'json' ? 'application/json' : 'image/*', 'accept-encoding': 'identity', 'user-agent': 'Splitty (reads an Immich shared album)' },
+                    headers: {
+                        accept: { json: 'application/json', image: 'image/*', video: 'video/*' }[kind],
+                        'accept-encoding': 'identity',
+                        'user-agent': 'Splitty (reads an Immich shared album)',
+                        ...(video && typeof range === 'string' && RANGE.test(range) ? { range } : {}),
+                    },
                 });
             } catch (err) {
                 return fail(err);
@@ -610,6 +688,7 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
                 res.on('aborted', () => fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'body aborted' })));
                 res.on('error', err => fail(err));
                 res.on('close', () => { if (!ended) fail(new FetchError('That Immich server could not be reached.', 502, { reason: 'closed during the body' })); });
+                if (video) return passOn(type);
 
                 // The body is read completely, within its byte cap, while the
                 // slot is held; the slot is given back as soon as the server
@@ -638,12 +717,55 @@ function createClient({ resolve, classify, deny = DENY, ca, port = 443, limits =
                     resolve(body);
                     finish(null);
                 });
+
+                // A stream: the body is handed on as it comes, through a
+                // PassThrough that the caller pipes to the browser (so the
+                // browser's pace holds the server back, and nothing is kept).
+                // Destroying it (the viewer left) ends the request here.
+                function passOn(contentType) {
+                    const { PassThrough } = require('node:stream');
+                    body = new PassThrough();
+                    body.on('error', () => {}); // the caller listens too; nothing may go unhandled
+                    body.on('close', () => { if (!finished) fail(new FetchError('The viewer left.', 499, { breaker: false, reason: 'viewer closed' })); });
+                    let moved = Date.now();
+                    const stall = () => after(Math.max(1, moved + limits.streamIdleMs - Date.now()), () => {
+                        // The viewer not reading (a paused video) is not the server's doing: not logged.
+                        if (Date.now() - moved >= limits.streamIdleMs) fail(body.writableNeedDrain ? new FetchError('The viewer stopped reading.', 504, { breaker: false, reason: 'viewer stopped reading' }) : late('stream stalled'));
+                        else stall();
+                    });
+                    stall();
+                    body.on('drain', () => { moved = Date.now(); });
+                    let n = 0;
+                    res.on('data', c => {
+                        moved = Date.now();
+                        n += c.length;
+                        if (n > maxBytes) fail(new FetchError('That video is cut here; the player asks for the rest.', 502, { breaker: false, reason: `stream over ${maxBytes} bytes` }));
+                    });
+                    res.on('end', () => { ended = true; });
+                    res.pipe(body);
+                    body.on('finish', () => finish(null));
+                    settled = true;
+                    resolve({ status: res.statusCode, headers: { ...videoHeaders(res.headers), 'content-type': contentType }, body });
+                }
             });
             req.end();
         });
     }
 
-    return { get, _state: () => ({ active, queued: queue.length, breakers: new Map(breakers) }), close: () => agent.destroy() };
+    // GET a video's playback file on `origin` (path: /api/assets/<uuid>/video/playback),
+    // streamed: { status: 200|206, headers (the safe ones only), body (a
+    // Readable to pipe on; destroy it to stop) }, or a FetchError: 429 when
+    // the stream slots are full, 416 for a range the server refused. `range`:
+    // the browser's Range header (passed on only in the strict form), `owner`:
+    // who watches (the user id), for the per-user limit.
+    const stream = (origin, path, params, { range = null, owner, maxBytes = limits.streamBytes } = {}) =>
+        get(origin, path, params, { kind: 'video', range, owner, maxBytes });
+
+    return {
+        get, stream,
+        _state: () => ({ active, queued: queue.length, breakers: new Map(breakers), streams: streams.active }),
+        close: () => { agent.destroy(); streamAgent.destroy(); },
+    };
 }
 
 let shared;
