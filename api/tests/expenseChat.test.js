@@ -76,6 +76,7 @@ test('months and day counts are read from the question, whatever the model says'
     assert.deepEqual(period('in augustus 2025', 'last_year'), { period: 'month', month: 8, year: 2025 });
     assert.deepEqual(period('the last 30 days', '10 days'), { period: 'last_days', days: 30 });
     assert.deepEqual(period('afgelopen 2 weken', null), { period: 'last_days', days: 14 });
+    assert.deepEqual(period('the last thirty days', null), { period: 'last_days', days: 30 });
     assert.deepEqual(period('in may', null), { period: 'month', month: 5 });
     assert.deepEqual(period('may I ask what we spent', null), {});
     assert.deepEqual(period('since 1 October', 'from 2026-10-01'), { period: 'dates', from: '2026-10-01' }, 'a date in a month is not the month');

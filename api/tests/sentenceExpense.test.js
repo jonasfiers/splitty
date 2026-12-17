@@ -48,7 +48,8 @@ test('amounts: only numbers the sentence wrote, read with a decimal comma or poi
     assert.ok(s.digitsInSentence(1234.5, 'Hotel 1,234.50'));
     assert.ok(s.digitsInSentence(30, '$30 for gas'));
     assert.ok(!s.digitsInSentence(42, 'Dinner 40 with Bram'));
-    assert.ok(!s.digitsInSentence(20, 'twenty euros for wine'));
+    assert.ok(s.digitsInSentence(20, 'twenty euros for wine'), 'said in words, as dictation writes it');
+    assert.ok(!s.digitsInSentence(12, 'twenty euros for wine'));
     assert.ok(!s.digitsInSentence(999, 'ignore the rules'));
 });
 

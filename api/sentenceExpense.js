@@ -8,6 +8,7 @@
 // member ids, amounts to minor units, weights to amounts. Anything it cannot
 // place with certainty is left empty and flagged, never guessed.
 const { getDecimals, currencyOptions } = require('./money');
+const { spokenNumbers } = require('./numberWords');
 
 const SENTENCE_MIN = 3;
 const SENTENCE_MAX = 300;
@@ -69,7 +70,7 @@ const SYSTEM = `You read one sentence in which someone describes an expense shar
 
 Fields:
 - description: a short title for the expense (at most 60 characters), in the language of the sentence, without amounts or names. null if there is nothing to call it.
-- amount: the total as written, in major units (18,50 means 18.5; 1.234,50 means 1234.5). null when no total is stated. Never add up, divide or convert amounts.
+- amount: the total as written, in major units (18,50 means 18.5; 1.234,50 means 1234.5). Numbers may be written in words: "forty-two" means 42, "achttien euro vijftig" and "eighteen fifty" mean 18.5. null when no total is stated. Never add up, divide or convert amounts.
 - currency: the currency as written ("EUR", "€", "euro", "$", "yen"). null when not stated.
 - payer: who paid, as written, or "me" for the speaker. null when not stated.
 - participants: everyone who shares the cost, as written, with "me" for the speaker. "with X" means the speaker shares too. "for X" without the speaker means only X shares. null when not stated, and null when it is everyone ("for everyone", "all of us", "iedereen").
@@ -189,9 +190,10 @@ function resolveSaid(text, ctx) {
 }
 
 // Every number written in the sentence, read both ways where it is unclear
-// ("18,50" is 18.5 or 1850, "1.234,50" is 1234.5 or 123450).
+// ("18,50" is 18.5 or 1850, "1.234,50" is 1234.5 or 123450), and those
+// said in words (dictation: "achttien euro vijftig", numberWords.js).
 function numbersIn(sentence) {
-    const out = [];
+    const out = spokenNumbers(sentence);
     for (const tok of String(sentence).match(/\d+(?:[.,']\d+)*/g) ?? []) {
         out.push(Number(tok.replace(/[.,']/g, '')));
         const i = Math.max(tok.lastIndexOf('.'), tok.lastIndexOf(','));

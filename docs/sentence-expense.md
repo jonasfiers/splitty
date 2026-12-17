@@ -15,8 +15,9 @@ at the top. The user checks and saves: the model never saves anything.
   name the sentence doesn't contain at all, e.g. a guessed "him", is not used), then full name, first name, unique
   start; two matches or none = a flag, never a guess; "for everyone" / "all of us" / "iedereen" in the sentence =
   every member, whatever names the model lists; "everyone except Chloé" / "but me" / "behalve mij" = all but
-  the names after the word, read from the sentence (one that can't be matched = a flag, split left as everyone); amounts to minor units (a number that is not written in
-  the sentence is refused), currency by code/symbol/name (named with Intl: the database holds only codes; a word several currencies
+  the names after the word, read from the sentence (one that can't be matched = a flag, split left as everyone); amounts to minor units (a number that is not
+  in the sentence is refused; said in words counts, as phone dictation writes it: "achttien euro vijftig", `api/numberWords.js`,
+  English and Dutch), currency by code/symbol/name (named with Intl: the database holds only codes; a word several currencies
   share ("$", "dollars", "pesos") is only the group's currency when that is one, else a flag, never
   another dollar; "US$", "NT$", "USD" that one if enabled; a code in capitals or a country's dollar written in the
   sentence wins when the model's currency is missing, unclear or not in the sentence), and only when the sentence itself names it, category by exact leaf name, dates a year back to a month
@@ -35,6 +36,6 @@ at the top. The user checks and saves: the model never saves anything.
 
 ## Eval against the real model (manual, not a gate)
 `LLM_URL=https://llm.example.org node scripts/llm-eval/run.js [case-id ...]` from a machine allowed to reach
-that host. Runs the ~20 sentences in `scripts/llm-eval/sentences.json` through the real prompt, model and mapping for a
+that host. Runs the ~35 sentences in `scripts/llm-eval/sentences.json` through the real prompt, model and mapping for a
 fixed made-up group (Anna/Bram/Chloé Test, two Annas, EUR/USD/JPY/TWD, today = Thursday 2026-12-10) and prints per
 field ok/FAIL and the time per sentence. `VERBOSE=1` prints every result. One sentence at a time (the model is shared).

@@ -9,6 +9,7 @@
 // description ever reaches the model, so it can neither get an amount wrong
 // nor be talked into something by one.
 const { NAME_MAX, ME, cleanText, cleanSentence, norm, words, weekday, matchName, groundMention, FIRST_PERSON } = require('./sentenceExpense');
+const { spokenNumbers } = require('./numberWords');
 
 const TEXT_MAX = 40;
 const COUNT_MAX = 10;
@@ -194,8 +195,9 @@ const MONTH_NUMBER = new Map(MONTHS.flatMap((names, i) => names.map(n => [n, i +
 const UNIT_DAYS = { day: 1, days: 1, dag: 1, dagen: 1, week: 7, weeks: 7, weken: 7 };
 function periodSaid(question) {
     const t = norm(question);
-    const last = /\b(?:last|past|laatste|afgelopen|voorbije) (\d{1,4}) (days?|dag(?:en)?|weeks?|weken|months?|maand(?:en)?)\b/.exec(t);
-    if (last) return { period: 'last_days', days: +last[1] * (UNIT_DAYS[last[2]] ?? 30) };
+    const last = /\b(?:last|past|laatste|afgelopen|voorbije) (\d{1,4}|[a-z]+(?:[ -][a-z]+)?) (days?|dag(?:en)?|weeks?|weken|months?|maand(?:en)?)\b/.exec(t);
+    const count = last && (/^\d/.test(last[1]) ? +last[1] : spokenNumbers(last[1])[0]); // "last thirty days"
+    if (count) return { period: 'last_days', days: count * (UNIT_DAYS[last[2]] ?? 30) };
     // One month as a whole: not "3 May", "since March", "between March and May".
     const all = words(t);
     const at = all.map((w, i) => ({ i, month: MONTH_NUMBER.get(w) ?? (w === 'may' && (all[i - 1] === 'in' || /^20\d\d$/.test(all[i + 1] ?? '')) ? 5 : 0) })).filter(x => x.month);
