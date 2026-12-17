@@ -370,10 +370,9 @@ function mapResult(raw, ctx) {
 
     if (text(raw.description)) fill('description', cleanText(raw.description, DESCRIPTION_MAX));
 
-    // Not stated: the form's currency (ctx.defaultIso, what the app sends),
-    // else the group's; not "filled". prefill.currencyIso is always the one
-    // the amounts below are in, so the form applies the two together.
-    const fallback = ctx.defaultIso ?? ctx.groupIso;
+    // Not stated: the group's, and not "filled". prefill.currencyIso is
+    // always the one the amounts below are in.
+    const fallback = ctx.groupIso;
     let iso = fallback;
     // The model may answer "$" for "US$" or nothing for "30 USD": then an
     // explicit currency written in the sentence itself counts.
@@ -419,7 +418,7 @@ function mapResult(raw, ctx) {
 
     if (text(raw.date)) {
         // Today is where the form starts anyway; the model also answers it
-        // when no day was said, so it is never marked "from sentence".
+        // when no day was said, so it is never marked.
         if (raw.date === ctx.today) { /* the form's own default */ }
         else if (dateOk(raw.date, ctx.today)) fill('date', raw.date);
         else flag('date', `Date left as today: ${cleanText(raw.date, 20)} is not a date that fits`);

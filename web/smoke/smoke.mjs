@@ -169,79 +169,6 @@ try {
   expect(pdfPreview?.h > pdfPreview?.w && pdfPreview.dark > 50, `a picked PDF shows its first page (${JSON.stringify(pdfPreview)})`)
   takeErrors()
 
-  console.log('Expense from a sentence (admins)')
-  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
-  expect(!(await evaluate(`!!document.querySelector('.sentence-entry')`)), 'not offered to someone who is not an admin')
-  server.setAdmin(true)
-  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
-  expect(await evaluate(`(() => { const b = document.querySelector('.sentence-entry'); b?.click(); return !!b })()`), 'an admin gets "Type it as a sentence" on a new expense')
-  await sleep(400)
-  await evaluate(`(() => {
-    const t = document.querySelector('.sentence-sheet textarea')
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Robin paid 18,50 for the taxi, split with me')
-    t.dispatchEvent(new Event('input', { bubbles: true }))
-  })()`)
-  await sleep(100)
-  await evaluate(`[...document.querySelectorAll('.sentence-sheet button')].find(b => b.textContent === 'Fill in')?.click()`)
-  for (let i = 0; i < 20 && await evaluate(`!!document.querySelector('.sheet-overlay')`); i++) await sleep(150)
-  await sleep(300); await screenshot('sentence-filled')
-  const filled = await evaluate(`(() => {
-    const group = label => [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label, .field-label')?.textContent.startsWith(label))
-    return {
-      sheet: !!document.querySelector('.sheet-overlay'),
-      amount: group('Amount')?.querySelector('input')?.value,
-      description: group('Description')?.querySelector('input')?.value,
-      payer: group('Paid by')?.textContent,
-      marked: [...document.querySelectorAll('#expense-form .field-mark')].length,
-      flags: document.querySelector('.sentence-flags')?.textContent,
-      shares: [...document.querySelectorAll('.share-row input:not([type=checkbox])')].map(i => i.value),
-    }
-  })()`)
-  expect(!filled.sheet && filled.amount === '€ 18.50' && filled.description === 'Taxi' && /Robin/.test(filled.payer), `the form is filled in: amount, description, payer (${JSON.stringify(filled)})`)
-  expect(filled.marked === 4 && filled.flags === 'No category called Transport', 'the filled fields are marked and what it could not place is listed')
-  const row = await evaluate(`(() => {
-    const top = sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().top ?? -1)
-    const labels = [...document.querySelectorAll('.expense-amount label')].map(l => Math.round(l.getBoundingClientRect().height))
-    return { currency: top('.expense-amount .form-group:first-child button'), amount: top('.expense-amount .currency-input'), labels }
-  })()`)
-  expect(row.currency > 0 && row.currency === row.amount && row.labels[0] === row.labels[1], `the marker keeps Currency and Amount side by side, level (${JSON.stringify(row)})`)
-  expect(filled.shares.join('|') === '€ 9.25|€ 9.25', `split equally between the two (${filled.shares.join('|')})`)
-  expect(server.posts.includes('POST /admin/expense-from-sentence'), 'the sentence went to the API')
-  await evaluate(`(() => {
-    const input = [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label')?.textContent.startsWith('Description')).querySelector('input')
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Taxi home')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })()`)
-  await sleep(100)
-  expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-mark')].length`) === 3, 'changing a field takes its marker away')
-  // Two sentences in a row: the second names no currency, so its amount is
-  // in the form's currency from before the first (euros), not in yen.
-  const say = async text => {
-    await evaluate(`document.querySelector('.sentence-entry').click()`)
-    await sleep(400)
-    await evaluate(`(() => {
-      const t = document.querySelector('.sentence-sheet textarea')
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)})
-      t.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-    await sleep(100)
-    await evaluate(`[...document.querySelectorAll('.sentence-sheet button')].find(b => b.textContent === 'Fill in')?.click()`)
-    for (let i = 0; i < 20 && await evaluate(`!!document.querySelector('.sheet-overlay')`); i++) await sleep(150)
-    await sleep(300)
-    return evaluate(`(() => {
-      const group = label => [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label')?.textContent.startsWith(label))
-      return { currency: group('Currency')?.textContent, amount: group('Amount')?.querySelector('input')?.value, description: group('Description')?.querySelector('input')?.value }
-    })()`)
-  }
-  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
-  const ramen = await say('I paid 3000 yen for ramen with Robin')
-  expect(/JPY/.test(ramen.currency) && ramen.amount === '¥ 3000', `a sentence in yen: the form in yen (${JSON.stringify(ramen)})`)
-  const coffee = await say('I paid 12,50 for coffee with Robin')
-  expect(/EUR/.test(coffee.currency) && coffee.amount === '€ 12.50' && coffee.description === '', `then one without a currency: back to euros, 12.50, the ramen gone (${JSON.stringify(coffee)})`)
-  server.setAdmin(false)
-  const sentenceErrs = takeErrors()
-  expect(sentenceErrs.length === 0, `no errors${sentenceErrs.length ? ` — ${sentenceErrs.join(' | ')}` : ''}`)
-
   console.log('Ask Splitty (admins)')
   server.setAdmin(true)
   await navigate(`${server.url}/groups`); await settle()
@@ -265,6 +192,54 @@ try {
   await evaluate(`document.querySelector('.ask-option').click()`); await settle()
   expect(/Robin owes you €12\.50/.test(await lastAnswer()), `picking one answers it (${JSON.stringify(await lastAnswer())})`)
   await screenshot('ask')
+
+  // An expense typed in the chat: opened from a group's form, drafted,
+  // checked in the form, saved, and back in the chat as added.
+  await navigate(`${server.url}/groups/g1/expenses/new`); await settle()
+  expect(await evaluate(`(() => { const a = document.querySelector('a.sentence-entry'); a?.click(); return !!a })()`), 'a new expense offers the chat')
+  await settle()
+  expect(await evaluate(`document.querySelector('.ask-form input').placeholder`) === 'Add to Flatmates, or ask', 'the chat knows the group')
+  await askIt('Robin paid 18,50 for the taxi, split with me')
+  expect(/Taxi, €18\.50/.test(await lastAnswer()) && /paid by Robin/.test(await lastAnswer()), `it drafts the expense (${JSON.stringify(await lastAnswer())})`)
+  await screenshot('ask-add')
+  await evaluate(`document.querySelector('.ask-save').click()`); await settle()
+  await screenshot('ask-form')
+  const filled = await evaluate(`(() => {
+    const group = label => [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label, .field-label')?.textContent.startsWith(label))
+    return {
+      amount: group('Amount')?.querySelector('input')?.value,
+      description: group('Description')?.querySelector('input')?.value,
+      payer: group('Paid by')?.textContent,
+      marked: [...document.querySelectorAll('#expense-form .field-mark')].length,
+      flags: document.querySelector('.sentence-flags')?.textContent,
+      shares: [...document.querySelectorAll('.share-row input:not([type=checkbox])')].map(i => i.value),
+    }
+  })()`)
+  expect(filled.amount === '€ 18.50' && filled.description === 'Taxi' && /Robin/.test(filled.payer), `the form is filled in: amount, description, payer (${JSON.stringify(filled)})`)
+  expect(filled.marked === 4 && filled.flags === 'No category called Transport', 'the filled fields are marked and what it could not place is listed')
+  const row = await evaluate(`(() => {
+    const top = sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().top ?? -1)
+    const labels = [...document.querySelectorAll('.expense-amount label')].map(l => Math.round(l.getBoundingClientRect().height))
+    return { currency: top('.expense-amount .form-group:first-child button'), amount: top('.expense-amount .currency-input'), labels }
+  })()`)
+  expect(row.currency > 0 && row.currency === row.amount && row.labels[0] === row.labels[1], `the marker keeps Currency and Amount side by side, level (${JSON.stringify(row)})`)
+  expect(filled.shares.join('|') === '€ 9.25|€ 9.25', `split equally between the two (${filled.shares.join('|')})`)
+  await evaluate(`(() => {
+    const input = [...document.querySelectorAll('#expense-form .form-group')].find(g => g.querySelector('label')?.textContent.startsWith('Description')).querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Taxi home')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(100)
+  expect(await evaluate(`[...document.querySelectorAll('#expense-form .field-mark')].length`) === 3, 'changing a field takes its marker away')
+  const saveIt = `document.querySelector('[form="expense-form"], #expense-form [type=submit]')?.click()`
+  await evaluate(saveIt); await settle()
+  expect(/select a category/.test(await evaluate(`document.querySelector('#expense-form .error')?.textContent`) ?? ''), 'and saving still needs what is missing')
+  await navigate(`${server.url}/admin/ask`); await settle()
+  await askIt('Robin paid 18,50 for the hotel')
+  await evaluate(`document.querySelector('.ask-save').click()`); await settle()
+  await evaluate(saveIt); await settle()
+  const back = await evaluate(`({ path: location.pathname, link: document.querySelector('.ask-added a')?.getAttribute('href'), save: !!document.querySelector('.ask-save') })`)
+  expect(server.posts.includes('POST /expenses') && back.path === '/admin/ask' && back.link === '/groups/g1/expenses/e1' && !back.save, `saved, it is back in the chat as added, not to be saved twice (${JSON.stringify(back)})`)
   expect(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), 'no sideways scrolling')
   const askErrors = takeErrors()
   expect(askErrors.length === 0, `no errors${askErrors.length ? ` — ${askErrors.join(' | ')}` : ''}`)

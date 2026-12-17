@@ -1,0 +1,18 @@
+{ "about": "Is it an expense to add, and for which group. kind: any group or asking for one is fine (it cannot be known); not: must not be taken as an expense.",
+  "cases": [
+    {"id": "a1", "q": "add 12,50 for parking in the flat group", "expect": {"kind": "add", "group": "flat"}},
+    {"id": "a2", "q": "Bram betaalde 60 euro voor de boodschappen gisteren", "kind": "add"},
+    {"id": "a3", "q": "David Peeters paid 80 for the ski pass", "expect": {"kind": "add", "group": "ski"}},
+    {"id": "a4", "q": "I bought drinks for 24 euros, only for me and Chloé, Lisbon trip", "expect": {"kind": "add", "group": "lisbon"}},
+    {"id": "a5", "q": "dinner 96 split between everyone except Bram", "kind": "add"},
+    {"id": "a6", "q": "ski weekend: 140 for fuel, I paid", "expect": {"kind": "add", "group": "ski"}},
+    {"id": "a7", "q": "noteer 35 euro voor tickets in Lissabon, betaald door Chloé", "kind": "add"},
+    {"id": "a8", "q": "new expense: coffee 4.20", "kind": "add"},
+    {"id": "a9", "q": "ik heb net 210 euro betaald voor het hotel van het skiweekend", "kind": "add"},
+    {"id": "a10", "q": "Chloé paid the electricity bill, 88 euros, for the flat", "expect": {"kind": "add", "group": "flat"}},
+    {"id": "a11", "q": "paid 3000 yen for ramen with Bram", "kind": "add"},
+    {"id": "a12", "q": "45 euro taxi, Bram owes me half", "kind": "add"},
+    {"id": "a13", "q": "How much did I pay for parking in the flat?", "not": "add"},
+    {"id": "a14", "q": "did Bram pay 60 for groceries?", "not": "add"},
+    {"id": "a15", "q": "what did the ski pass cost?", "not": "add"}
+] }

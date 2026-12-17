@@ -13,7 +13,7 @@ const day = n => new Date(today.getTime() + n * 86400000).toISOString().slice(0,
 export const USER = { id: 'u1', userId: 'u1', name: 'Smoke Tester', email: 'smoke@example.test' }
 const OTHER = { id: 'u2', name: 'Robin', email: 'robin@example.test' }
 const members = [{ ...USER, isAdmin: true }, OTHER]
-const group = { id: 'g1', name: 'Flatmates', currencyIso: 'EUR', icon: 'home', balanceLent: 12.5, balanceOwed: 0, memberCount: 2, members }
+const group = { id: 'g1', name: 'Flatmates', title: 'Flatmates', currencyIso: 'EUR', icon: 'home', balanceLent: 12.5, balanceOwed: 0, memberCount: 2, members }
 const expense = {
   id: 'e1', groupId: 'g1', description: 'Groceries', amount: 25, currencyIso: 'EUR', date: day(-1), createdAt: `${day(-1)}T10:00:00Z`, paidBy: USER, paidByUserId: 'u1', categoryId: null, splitType: 'equal',
   receipts: [{ id: 'r1', filename: 'supermarket-bill.jpg', mimeType: 'image/jpeg', size: 182000, uploadedBy: 'Ann', url: '/trips/files/r1?sig=smoke', thumbUrl: '/trips/files/r1/thumb?sig=smoke' }],
@@ -56,12 +56,14 @@ FOLLOW_ENDED.cover = FOLLOW_ENDED.photos[1]
 // something it refuses (a blob: image, say) fails here too. Keep in step.
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
 
-// Signed in as an admin or not (setAdmin): admins get "expense from a sentence".
+// Signed in as an admin or not (setAdmin): admins get Ask Splitty.
 const state = { admin: false }
 
 // What the home model's answer becomes (api/sentenceExpense.js): Robin paid
 // 18.50 for a taxi, shared by both; a category it could not place.
 const SENTENCE_RESULT = {
+  kind: 'add', query: { kind: 'add', sentence: 'x', group: { id: 'g1', name: 'Flatmates' } }, group: { id: 'g1', name: 'Flatmates' }, category: null,
+  members: [{ id: 'u1', name: 'Alex' }, { id: 'u2', name: 'Robin' }],
   prefill: {
     description: 'Taxi', amount: 1850, currencyIso: 'EUR', paidByUserId: 'u2',
     shares: [{ userId: 'u1', included: true }, { userId: 'u2', included: true }], split: 'equal',
@@ -70,23 +72,10 @@ const SENTENCE_RESULT = {
   flags: [{ field: 'categoryId', message: 'No category called Transport' }],
 }
 
-// Two more, in a row, as the API answers them: amounts are in the currency
-// the sentence names, else in the one the app sends (the form's).
-const sentenceAnswer = body => {
-  if (/yen/.test(body.sentence)) {
-    return { prefill: { description: 'Ramen', amount: 3000, currencyIso: 'JPY' }, filled: ['description', 'amount', 'currencyIso'], flags: [] }
-  }
-  if (/coffee/.test(body.sentence)) {
-    const iso = body.currencyIso
-    return iso === 'JPY' // 12,50 cannot be yen
-      ? { prefill: { currencyIso: iso }, filled: [], flags: [{ field: 'amount', message: 'Amount left empty: 12.5 JPY, it has more than 0 decimals' }] }
-      : { prefill: { amount: 1250, currencyIso: iso }, filled: ['amount'], flags: [] }
-  }
-  return SENTENCE_RESULT
-}
-
 // Ask Splitty: an answer of each kind (api/routes/admin.js POST /ask).
 const askAnswer = body => {
+  if (/paid.*hotel/.test(body.question)) return { ...SENTENCE_RESULT, category: 'Stay', prefill: { ...SENTENCE_RESULT.prefill, description: 'Hotel', categoryId: 'c1' }, flags: [] }
+  if (/paid/.test(body.question)) return SENTENCE_RESULT
   if (body.pick) return { kind: 'balance', query: { kind: 'balance', person: { id: 'u2', name: 'Robin' } }, people: [{ id: 'u2', name: 'Robin', groups: [{ id: 'g1', title: 'Flatmates', iso: 'EUR', net: 1250 }] }] }
   if (/owe/.test(body.question)) return { kind: 'ask', field: 'person', query: { kind: 'balance', person: { said: 'Rob' } }, message: 'Who do you mean?', options: [{ id: 'u2', label: 'Robin' }, { id: 'u3', label: 'Robert' }] }
   return {
@@ -98,12 +87,12 @@ const askAnswer = body => {
 // POST path → body (other writes answer { success: true }).
 const POSTS = [
   [/^\/admin\/ask$/, (m, body) => askAnswer(body)],
-  [/^\/admin\/expense-from-sentence$/, (m, body) => sentenceAnswer(body)],
+  [/^\/expenses$/, () => ({ success: true, id: 'e1' })],
 ]
 
 // GET path → body. Anything else answers {} (logged, so a test can show it).
 const ROUTES = [
-  [/^\/admin\/me$/, () => ({ isAdmin: state.admin, sentenceExpense: state.admin, askSplitty: state.admin })],
+  [/^\/admin\/me$/, () => ({ isAdmin: state.admin, askSplitty: state.admin })],
   [/^\/groups$/, () => ({ groups: [group] })],
   [/^\/groups\/g1$/, () => ({ group, members })],
   [/^\/groups\/g1\/members$/, () => ({ members })],

@@ -51,6 +51,7 @@ test('what two others owe each other is not the speaker\'s balance', () => {
 test('a word to search for must be in the question; it beats a category the model thought of', () => {
     assert.deepEqual(ask('how much on pizza', { kind: 'spending', text: 'pizza', category: 'Food' }).query, { kind: 'spending', text: 'pizza' });
     assert.deepEqual(ask('how much on food', { kind: 'spending', text: 'sushi', category: 'Food' }).query, { kind: 'spending', category: { id: 'food', name: 'Food' } });
+    assert.deepEqual(ask('taxi costs', { kind: 'spending', text: 'taxi' }).query, { kind: 'spending', category: { id: 'taxi', name: 'Taxi' } }, 'a category given as the word');
     assert.deepEqual(ask('how much on museums', { kind: 'spending', category: 'museums' }).query, { kind: 'spending', text: 'museums' }, 'a category that is not one');
 });
 
@@ -106,6 +107,21 @@ test('a query sent back by the app: only known fields and the user\'s own ids', 
     assert.deepEqual(c.pick(q, { field: 'person', id: 'dave1' }, x), { kind: 'balance', person: { id: 'dave1', name: 'David Test' } });
     assert.equal(c.pick(q, { field: 'person', id: 'nobody' }, x), null);
     assert.equal(c.pick(q, { field: 'kind', id: 'dave1' }, x), null);
+});
+
+test('an expense to add: the group named, the one it was opened from, the only one that fits, or asked', () => {
+    const add = (q, group, groupId) => { const x = { ...ctx(q), groupId }; const r = c.resolveNames(c.mapAnswer(wire({ kind: 'add', group }), x).query, x); return r.ask ? r.ask.options.map(o => o.id) : r.query.group.id; };
+    assert.equal(add('12 for a taxi in lisbon', 'Lisbon 2026 🌞', 'flat'), 'lisbon', 'named beats opened from');
+    assert.equal(add('12 for a taxi', null, 'flat'), 'flat');
+    assert.equal(add('12 for a taxi with Chloé', null), 'lisbon', 'only she is there');
+    assert.deepEqual(add('12 for a taxi with Bram', null), ['flat', 'lisbon']);
+    assert.deepEqual(add('12 for a taxi with David', null), ['flat', 'lisbon'], 'a different David in each');
+    assert.deepEqual(add('12 for a taxi', 'Lisbon 2026 🌞'), ['lisbon', 'flat'], 'not said: offered first, not taken');
+    assert.deepEqual(add('12 for a taxi', null, 'someone-elses'), ['flat', 'lisbon']);
+    const sent = c.cleanQuery({ kind: 'add', sentence: 'x paid 5', group: { id: 'flat' }, evil: 1 }, ctx('x'));
+    assert.deepEqual(sent, { kind: 'add', sentence: 'x paid 5' });
+    assert.equal(c.pick(sent, { field: 'category', id: 'food' }, ctx('x')), null);
+    assert.equal(c.cleanQuery({ kind: 'add', sentence: 'x'.repeat(301) }, ctx('x')), null);
 });
 
 test('no answer at all is null', () => {

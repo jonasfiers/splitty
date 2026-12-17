@@ -12,7 +12,7 @@ import { Children, cloneElement, isValidElement, useId } from 'react'
 // (custom controls pass `id` on to their input or button).
 //
 // optional:  true for "optional" after the label, or a string of your own
-// note:      a small pill after the label (.field-mark: "from sentence",
+// note:      a small pill after the label (.field-mark: "from the chat",
 //            filled in for the user, gone once they change the field)
 // aside:     something at the end of the label row (a link, a button)
 // id:        set it (and the same id on the control) when the control sits

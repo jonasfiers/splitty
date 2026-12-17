@@ -1,7 +1,8 @@
 # Ask Splitty (admins, 2026-12-17)
 
-A chat page (`/admin/ask`, linked from Home and Admin) that answers questions about the user's own balances, spending
-and expenses, in English or Dutch. Read-only; trips are left out. Adding an expense from the chat is the next step.
+A chat page (`/admin/ask`, linked from Home, Admin and a blank new expense) that answers questions about the user's own
+balances, spending and expenses, and drafts an expense typed as a sentence, in English or Dutch. Trips are left out.
+Deliberately controlled (Jonas, 2026-12-17, after weighing a freer version where the model writes the answers).
 
 ## How it works
 - **The model only says which lookup is asked** (`balance`, `spending`, `find`, or `add` / `other`), in the question's own
@@ -9,11 +10,15 @@ and expenses, in English or Dutch. Read-only; trips are left out. Adding an expe
   description, id or email goes to the model, so it can't get an amount wrong or be steered by a description.
   Group, people and category names do go in.
 - `POST /admin/ask` `{ question, today, previous? }` or `{ previous, pick: { field, id } }` (an option of a "which one?": no
-  model call). Admins only, only while `LLM_URL` is set (`GET /admin/me` → `askSplitty`). 15 questions a minute per
-  admin; one model call at a time across Splitty. Errors as for `sentence-expense.md`.
+  model call, except for an expense's group). Admins only, only while `LLM_URL` is set (`GET /admin/me` → `askSplitty`). 15 questions a minute per
+  admin; one model call at a time across Splitty. Errors: 503 model unreachable, 504 too slow, 429 busy or limit, 422 no usable answer.
 - `api/expenseChat.js` (pure): prompt, schema, mapping. Every field is **required and nullable**, and named `a_kind`,
   `b_group`, …: Ollama writes fields alphabetically, and optional ones got skipped (46% → 98% right on the eval set).
   Months and "last 30 days" are read from the question in code, as are weekdays. An unclear name is asked about, never picked.
+- **An expense** ("Bram paid 18,50 for the taxi, split with me"): the group is the one named, else the one the chat was
+  opened from (`groupId`), else the only one that has everybody named, else asked. A second model call then reads the
+  sentence (`sentence-expense.md`). The chat shows the draft; "Check and save" opens the normal form filled in, and only
+  saving there adds it. Then back to the chat, where the draft links to the expense instead (so it isn't added twice).
 - `api/expenseLookups.js`: `balance`, `spending`, `find`. Each takes the user's id and only reads that user's groups, so they
   can later be tools for a model or an MCP server. Currencies are never added up or compared. Balances use
   `api/settlePlan.js`, a copy of the web app's (a web test compares them).
@@ -22,6 +27,6 @@ and expenses, in English or Dutch. Read-only; trips are left out. Adding an expe
 - Log: `[ask] user=<id> ms=<n> outcome=…`. Never the question or the answer.
 
 ## Tests and eval
-- `api/tests/expenseChat.test.js`, `api/tests/ask.test.js`, `web/src/utils/askAnswer.test.js`, and a smoke section.
-- Real model, manual: `LLM_URL=… node scripts/llm-eval/run-chat.js [--fresh | --fresh2]`. 2026-12-17: 98% on the tuned set. On
+- `api/tests/expenseChat.test.js`, `ask.test.js`, `sentence.test.js` (expenses), `web/src/utils/askAnswer.test.js`, and a smoke section.
+- Real model, manual: `LLM_URL=… node scripts/llm-eval/run-chat.js [--fresh | --fresh2 | --add]`. 2026-12-17: 98% on the tuned set. On
   first run, the held-out sets gave 87% (then code fixes) and 92%. After a prompt change, write new held-out questions.

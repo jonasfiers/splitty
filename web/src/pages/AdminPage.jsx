@@ -3,7 +3,7 @@ import PageHeader from '../components/PageHeader/PageHeader.jsx'
 import Icon from '../components/Icon/Icon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
-const ASK = { to: '/admin/ask', icon: 'sparkles', title: 'Ask Splitty', sub: 'Questions about your balances and expenses' }
+const ASK = { to: '/admin/ask', icon: 'sparkles', title: 'Ask Splitty', sub: 'Ask about your expenses, or add one by typing it' }
 const SECTIONS = [
   { to: '/admin/categories', icon: 'tag', title: 'Categories', sub: 'The expense categories everyone picks from' },
   { to: '/admin/trip-categories', icon: 'compass', title: 'Trip categories', sub: 'Which category trip entries belong to, and their colour' },

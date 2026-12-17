@@ -22,7 +22,7 @@ export function AuthProvider({ children }) {
   // JWT). Only decides what the app shows: the server checks the role itself on
   // every admin request. null while not known yet. A token refresh (profile
   // edit) keeps the last answer while it asks again, so nothing flickers.
-  const [admin, setAdmin] = useState({ known: false, isAdmin: false, sentenceExpense: false, askSplitty: false })
+  const [admin, setAdmin] = useState({ known: false, isAdmin: false, askSplitty: false })
   useEffect(() => {
     if (!token) return
     let live = true
@@ -30,11 +30,11 @@ export function AuthProvider({ children }) {
     // A network blip or 5xx is retried (up to 3 tries, a few seconds apart)
     // rather than taken as "not an admin"; a 401/403 is a real answer.
     const ask = attempt => client.get('/admin/me')
-      .then(r => { if (live) setAdmin({ known: true, isAdmin: r.data?.isAdmin === true, sentenceExpense: r.data?.sentenceExpense === true, askSplitty: r.data?.askSplitty === true }) })
+      .then(r => { if (live) setAdmin({ known: true, isAdmin: r.data?.isAdmin === true, askSplitty: r.data?.askSplitty === true }) })
       .catch(err => {
         if (!live) return
         const status = err?.response?.status
-        if (status === 401 || status === 403 || attempt >= 3) setAdmin({ known: true, isAdmin: false, sentenceExpense: false, askSplitty: false })
+        if (status === 401 || status === 403 || attempt >= 3) setAdmin({ known: true, isAdmin: false, askSplitty: false })
         else timer = setTimeout(() => ask(attempt + 1), 3000 * attempt)
       })
     ask(1)
@@ -53,11 +53,10 @@ export function AuthProvider({ children }) {
   }, [token])
 
   const isAdmin = !token ? false : admin.known ? admin.isAdmin : null
-  // Expense from a sentence: admins only, and only while the API has the
-  // home model configured (GET /admin/me says so).
-  const sentenceExpense = Boolean(token) && admin.sentenceExpense
-  const askSplitty = Boolean(token) && admin.askSplitty // the same, for Ask Splitty
-  const forgetAdmin = () => setAdmin({ known: false, isAdmin: false, sentenceExpense: false, askSplitty: false })
+  // Ask Splitty: admins only, and only while the API has the home model
+  // configured (GET /admin/me says so).
+  const askSplitty = Boolean(token) && admin.askSplitty
+  const forgetAdmin = () => setAdmin({ known: false, isAdmin: false, askSplitty: false })
 
   const login = useCallback(async (email, password) => {
     const { data } = await client.post('/auth/login', { email, password })
@@ -103,7 +102,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ token, currentUser, isAdmin, sentenceExpense, askSplitty, login, register, logout, passkeyLogin, updateToken }}>
+    <AuthContext.Provider value={{ token, currentUser, isAdmin, askSplitty, login, register, logout, passkeyLogin, updateToken }}>
       {children}
     </AuthContext.Provider>
   )

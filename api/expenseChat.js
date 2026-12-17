@@ -8,7 +8,7 @@
 // dates, looks it up and writes the answer itself: no amount and no expense
 // description ever reaches the model, so it can neither get an amount wrong
 // nor be talked into something by one.
-const { NAME_MAX, ME, cleanText, norm, words, weekday, matchName, groundMention, FIRST_PERSON } = require('./sentenceExpense');
+const { NAME_MAX, ME, cleanText, cleanSentence, norm, words, weekday, matchName, groundMention, FIRST_PERSON } = require('./sentenceExpense');
 
 const TEXT_MAX = 40;
 const COUNT_MAX = 10;
@@ -56,7 +56,7 @@ a_kind, one of:
 - "add": they want to add or record a new expense ("add 30 euro for pizza", "I paid 12 for lunch").
 - "other": anything else: changing or deleting something, what two other people owe each other, trips and plans, advice, small talk.
 
-The other fields, null for everything the question does not state:
+The other fields, null for everything the question does not state (for "add", only b_group is filled in):
 - b_group: the group it is about, copied exactly from the Groups list when the question names one (also in another language: "Lissabon" is Lisbon). null when no group is named: never pick one yourself.
 - c_person: only for "balance": who the speaker owes or is owed by, as written.
 - d_share_of: whose own spending is counted: "me" for "how much did I spend", "my share", "what did it cost me"; a name for "how much did Bram spend". null for "we", "us", "ons", or when nobody is named: then everything counts.
@@ -86,6 +86,8 @@ Question: """What was the most expensive thing Bram paid for since January?"""
 ${toWire({"kind": "find", "paid_by": "Bram", "period": "from 2026-01-01", "sort": "largest", "count": 1})}
 Question: """wanneer hebben we sushi gegeten"""
 ${toWire({"kind": "find", "text": "sushi", "sort": "newest"})}
+Question: """Bram paid 12 for a taxi in Rome, split with me"""
+${toWire({"kind": "add", "group": "Rome 2025"})}
 Previous: ${toWire({"kind": "spending", "group": "Flat", "category": "Groceries", "period": "last_month"})}
 Question: """and in November?"""
 ${toWire({"kind": "spending", "group": "Flat", "category": "Groceries", "period": "month 11"})}`;
@@ -106,6 +108,7 @@ function periodInWords(q) {
 function readPeriod(value) {
     if (typeof value !== 'string' || !value.trim()) return {};
     const t = value.trim().toLowerCase();
+    if (t === 'last') return {}; // "laatst": the newest, no period
     const word = t.replace(/\s+/g, '_');
     if (PERIODS.includes(word)) return { period: word };
     let m;
@@ -243,7 +246,9 @@ function mapAnswer(answer, ctx) {
     const raw = fromWire(answer);
     if (!KINDS.includes(raw.kind)) return null;
     const query = { kind: raw.kind };
-    if (raw.kind === 'add' || raw.kind === 'other') return { query };
+    if (raw.kind === 'other') return { query };
+    // An expense to add: sentenceExpense.js reads the rest, in the group's own terms.
+    if (raw.kind === 'add') return { query: { ...query, sentence: ctx.question, ...(said(raw.group) && { group: { said: said(raw.group) } }) } };
 
     if (raw.kind === 'balance' && betweenOthers(ctx)) return { query: { kind: 'other' } };
 
@@ -278,6 +283,8 @@ function mapAnswer(answer, ctx) {
     // A word to search for must be in the question, or carried over.
     const spoken = new Set(words(norm(ctx.question)));
     const isCategory = ctx.categories.some(c => norm(c.name) === norm(t));
+    // A category given as the word to look for: never dropped, the answer would be about everything.
+    if (t && isCategory) query.category ??= { said: t };
     if (t && !isCategory && (words(norm(t)).some(w => spoken.has(w)) || norm(ctx.previous?.text) === norm(t))) {
         // The word they used beats a category the model thought of with it.
         query.text = t;
@@ -307,10 +314,35 @@ const ASK = {
 };
 const option = x => ({ id: x.id, label: cleanText(x.fullName ?? x.name, 80) });
 
+// The group an expense goes in: the one the sentence names, else the one the
+// app was opened from (ctx.groupId), else the only one that has everybody
+// named in it. Otherwise it is asked. The user sees it before saving.
+function resolveAddGroup(query, ctx) {
+    if (query.group?.id) return { query };
+    const spoken = words(norm(query.sentence));
+    const has = name => words(norm(name)).some(w => w.length >= 3 && spoken.includes(w)) || norm(query.sentence).includes(norm(name));
+    const named = query.group ? matchGroup(query.group.said, ctx.groups) : [];
+    const { group: _, ...rest } = query;
+    const settled = g => ({ query: { ...rest, group: { id: g.id, name: g.name } } });
+    // A group the model thought of, not said in so many words, is only offered.
+    const sure = named.filter(g => has(g.name));
+    if (sure.length === 1) return settled(sure[0]);
+    const here = ctx.groups.find(g => g.id === ctx.groupId);
+    if (!named.length && here) return settled(here);
+    const others = ctx.people.filter(p => p.id !== ctx.meId && spoken.includes(words(norm(p.name))[0]));
+    const firstNames = [...new Set(others.map(p => words(norm(p.name))[0]))];
+    const withAll = ctx.groups.filter(g => firstNames.every(n => others.some(p => words(norm(p.name))[0] === n && g.memberIds.includes(p.id))));
+    const fits = sure.length ? sure : withAll.length ? withAll : ctx.groups;
+    if (!named.length && fits.length === 1) return settled(fits[0]);
+    const offer = sure.length ? sure : [...new Set([...named, ...fits])];
+    return { query: rest, ask: { field: 'group', message: offer.length ? 'Which group is this expense for?' : 'You have no group yet. Create one first, then add the expense.', options: offer.slice(0, 20).map(option) } };
+}
+
 // The query with every name matched: { query }, or with the first one that
 // is unclear { query, ask: { field, message, options } }. The app sends the
 // query back with the option picked (pick()), without asking the model again.
 function resolveNames(query, ctx) {
+    if (query.kind === 'add') return resolveAddGroup(query, ctx);
     const out = { ...query };
     for (const field of NAMES) {
         const value = out[field];
@@ -341,6 +373,10 @@ function resolveNames(query, ctx) {
 // option to pick): only known fields, and ids only of the user's own groups,
 // the people in them and existing categories. null when it is not one.
 function cleanQuery(sent, ctx) {
+    if (sent?.kind === 'add') {
+        const { sentence } = cleanSentence(sent.sentence);
+        return sentence ? { kind: 'add', sentence } : null;
+    }
     if (!sent || typeof sent !== 'object' || !['balance', 'spending', 'find'].includes(sent.kind)) return null;
     const { bad, ...period } = cleanPeriod(sent);
     const out = { kind: sent.kind };
@@ -364,7 +400,7 @@ function cleanQuery(sent, ctx) {
 
 // An option picked for a query's unclear name; null when it is none of the user's.
 function pick(query, chosen, ctx) {
-    if (!query || !NAMES.includes(chosen?.field)) return null;
+    if (!query || !NAMES.includes(chosen?.field) || (query.kind === 'add' && chosen.field !== 'group')) return null;
     const list = chosen.field === 'group' ? ctx.groups : chosen.field === 'category' ? ctx.categories : ctx.people;
     const found = list.find(x => x.id === chosen.id);
     return found ? { ...query, [chosen.field]: { id: found.id, name: found.name } } : null;

@@ -39,3 +39,16 @@ test('find: one, some of many, all', () => {
   assert.match(say({}, 2, [e('a'), e('b')]).text, /^I found 2 expenses, .* in total:$/)
   assert.deepEqual([say({}, 1, [e('a')]).rows[0].to, say({}, 1, [e('a')]).rows[0].meta], ['/groups/g/expenses/a', '03-11-2026 · paid by Bram · Flat'])
 })
+
+test('an expense to add: what the form will open with', () => {
+  const members = [{ id: 'me', name: 'Anna Test' }, bram]
+  const say = (prefill, category = null) => answerInWords({ kind: 'add', group: { id: 'g', name: 'Flat' }, members, category, prefill: { currencyIso: 'EUR', ...prefill } }, 'me')
+  const share = (userId, included, amount) => ({ userId, included, amount })
+  assert.match(say({ description: 'Taxi', amount: 1850 }).text, /^Taxi, .*18[.,]50$/)
+  assert.equal(say({}).text, 'New expense, no amount yet')
+  assert.equal(say({}).scope, 'Flat · today · paid by you · split equally with everyone · no category yet')
+  assert.equal(say({ date: '2026-12-16', paidByUserId: 'b', split: 'equal', shares: [share('me', true), share('b', true)] }, 'Taxi').scope,
+    'Flat · 16-12-2026 · paid by Bram · split equally between you and Bram · Taxi')
+  assert.match(say({ split: 'amounts', shares: [share('me', true, 500), share('b', true, 1000)] }).scope, /you .*5[.,]00 and Bram .*10[.,]00/)
+  assert.match(say({ split: 'equal', shares: [share('me', false), share('b', true)] }).scope, /· for Bram ·/)
+})

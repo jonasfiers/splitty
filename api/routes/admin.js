@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { userServiceNeo4j, groupServiceNeo4j, categoryServiceNeo4j, currencyServiceNeo4j } = require('../crudService');
 const requireAdmin = require('../middleware/requireAdmin');
-const { sentenceLimiter, askLimiter } = require('../middleware/rateLimiter');
+const { askLimiter } = require('../middleware/rateLimiter');
 const { chatJson, LlmError } = require('../llmService');
 const sentenceExpense = require('../sentenceExpense');
 const expenseChat = require('../expenseChat');
@@ -16,7 +16,7 @@ router.get('/me', async (req, res) => {
     try {
         const role = await userServiceNeo4j.getRole(req.user.id);
         const isAdmin = role === 'admin';
-        res.json({ isAdmin, sentenceExpense: isAdmin && sentenceOn(), askSplitty: isAdmin && sentenceOn() });
+        res.json({ isAdmin, askSplitty: isAdmin && askOn() });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to read role' });
@@ -65,99 +65,22 @@ router.delete('/admins/:id', requireAdmin, async (req, res) => {
     }
 });
 
-// EXPENSE FROM A SENTENCE (2026-12-10) — admins only, and only while
-// LLM_URL is set. The home model reads the sentence (llmService.js);
-// sentenceExpense.js maps its answer onto the expense form, which the user
-// checks and saves as usual: nothing is saved here. One log line per model
-// call, never the sentence, the prompt or the answer.
-const sentenceOn = () => Boolean(process.env.LLM_URL);
-const SENTENCE_ERRORS = {
-    unavailable: [503, 'The assistant isn\'t available right now. Fill in the form yourself.'],
-    timeout: [504, 'The assistant took too long. Fill in the form yourself, or try again.'],
-    busy: [429, 'The assistant is busy, try again in a moment.'],
-    unreadable: [422, 'The assistant couldn\'t make an expense of that. Try saying it differently, or fill in the form yourself.'],
-};
-
-// The sentence checked and the group's context loaded (res.locals.ctx),
-// before the rate limit: a request that never reaches the model does not count.
-async function sentenceContext(req, res, next) {
-    const groupId = typeof req.body?.groupId === 'string' ? req.body.groupId : '';
-    const { sentence, error } = sentenceExpense.cleanSentence(req.body?.sentence);
-    if (error) return res.status(400).json({ error });
-    if (!groupId) return res.status(400).json({ error: 'Pick a group first.' });
-    try {
-        const group = await groupServiceNeo4j.getGroupById(groupId, req.user.id);
-        if (!group.success) return res.status(404).json({ error: 'Group not found' });
-        const [{ categories }, { currencies }] = await Promise.all([
-            categoryServiceNeo4j.getAllCategories(groupId),
-            currencyServiceNeo4j.getAllCurrencies(),
-        ]);
-        const g = group.groups[0];
-        res.locals.ctx = {
-            today: sentenceExpense.pickToday(req.body?.today),
-            meId: req.user.id,
-            members: g.members.map(m => ({ id: m.id, name: m.name })),
-            groupIso: g.iso,
-            // The form's currency (what an amount without one is in), if enabled.
-            defaultIso: currencies.some(c => c.iso === req.body?.currencyIso) ? req.body.currencyIso : g.iso,
-            // Codes only: sentenceExpense.js names them (symbol, English name) with Intl.
-            currencies: currencies.map(c => ({ iso: c.iso })),
-            // Expenses go in a leaf category: no parents in the list.
-            categories: categories.filter(c => !categories.some(x => x.parentId === c.id)).map(c => ({ id: c.id, name: c.name })),
-            sentence,
-        };
-        next();
-    } catch (err) {
-        console.error('[sentence] context:', err.message);
-        res.status(500).json({ error: 'Failed to read the sentence' });
-    }
-}
-
-router.post('/expense-from-sentence', requireAdmin,
-    (req, res, next) => (sentenceOn() ? next() : res.status(404).json({ error: 'Not available' })),
-    sentenceContext,
-    sentenceLimiter,
-    async (req, res) => {
-        const { ctx } = res.locals;
-        const started = Date.now();
-        let outcome = 'ok', flags = 0;
-        try {
-            const [system, user] = sentenceExpense.buildMessages(ctx);
-            const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || undefined;
-            const raw = await chatJson({ system: system.content, user: user.content, schema: sentenceExpense.SCHEMA, timeoutMs });
-            const result = sentenceExpense.mapResult(raw, ctx);
-            if (!result) throw new LlmError('unreadable');
-            flags = result.flags.length;
-            if (result.filled.length === 0) {
-                outcome = 'unreadable';
-                const [status, message] = SENTENCE_ERRORS.unreadable;
-                return res.status(status).json({ error: 'unreadable', message, flags: result.flags });
-            }
-            res.json(result);
-        } catch (err) {
-            if (!(err instanceof LlmError)) {
-                outcome = 'error';
-                console.error('[sentence] failed:', err.name);
-                return res.status(500).json({ error: 'Failed to read the sentence' });
-            }
-            outcome = err.code;
-            const [status, message] = SENTENCE_ERRORS[err.code] ?? SENTENCE_ERRORS.unavailable;
-            res.status(status).json({ error: err.code, message });
-        } finally {
-            console.log(`[sentence] user=${req.user.id} ms=${Date.now() - started} outcome=${outcome} flags=${flags}`);
-        }
-    });
-
-// ASK SPLITTY (2026-12-17): a question about the user's own expenses, admins
-// only, only while LLM_URL is set. The model says which lookup it is
-// (expenseChat.js), expenseLookups.js runs it as this user, and the app puts
-// the answer into words: no amount and no description goes to the model.
-//   { question, today, previous? }  a question, after `previous` (the query of
-//                                   the answer before it)
-//   { previous, pick: {field, id} } an option of a "which one?" picked: no
-//                                   model call
-// → { kind: 'balance' | 'spending' | 'find', query, range, … }, { kind:
-// 'ask', query, field, message, options } or { kind: 'add' | 'other' }.
+// ASK SPLITTY (2026-12-17): questions about the user's own expenses, and
+// adding one by typing it. Admins only, only while LLM_URL is set.
+// A question: the model says which lookup it is (expenseChat.js),
+// expenseLookups.js runs it as this user and the app puts the answer into
+// words; no amount and no description goes to the model.
+// An expense: once its group is known the model reads the sentence
+// (sentenceExpense.js) and the app shows what it made of it. The user checks
+// it in the expense form and saves there: nothing is saved here.
+//   { question, today, previous?, groupId? }  after `previous` (the query of
+//                                   the answer before it); groupId: where an
+//                                   expense goes when no group is named
+//   { previous, pick: {field, id}, today }  an option of a "which one?" picked
+// → { kind: 'balance' | 'spending' | 'find', query, range, … },
+//   { kind: 'add', query, group, members, category, prefill, filled, flags },
+//   { kind: 'ask', query, field, message, options, flags? } or { kind: 'other' }.
+const askOn = () => Boolean(process.env.LLM_URL);
 const ASK_ERRORS = {
     unavailable: [503, 'The assistant isn\'t available right now. Try again later.'],
     timeout: [504, 'The assistant took too long. Try again.'],
@@ -170,7 +93,7 @@ async function askContext(req, res, next) {
     let question = null;
     if (!pick) {
         const cleaned = sentenceExpense.cleanSentence(req.body?.question);
-        if (cleaned.error) return res.status(400).json({ error: cleaned.error.replace('a sentence', 'a question') });
+        if (cleaned.error) return res.status(400).json({ error: cleaned.error.replace('a sentence', 'a question or an expense') });
         question = cleaned.sentence;
     }
     try {
@@ -183,8 +106,11 @@ async function askContext(req, res, next) {
             people: [...people.values()],
             categories: categories.map(c => ({ id: c.id, name: c.name, fullName: c.full_name, parentId: c.parentId })),
             question,
+            groupId: req.body?.groupId,
         };
         ctx.previous = expenseChat.cleanQuery(previous, ctx);
+        // An expense is no lookup to follow up on: only its group can be picked.
+        if (!pick && ctx.previous?.kind === 'add') ctx.previous = null;
         if (pick) {
             const query = expenseChat.pick(ctx.previous, pick, ctx);
             if (!query) return res.status(400).json({ error: 'That choice is no longer there. Ask again.' });
@@ -198,8 +124,41 @@ async function askContext(req, res, next) {
     }
 }
 
+const askModel = (messages, schema) => chatJson({
+    system: messages[0].content, user: messages[1].content, schema, timeoutMs: Number(process.env.LLM_TIMEOUT_MS) || undefined,
+});
+
+// An expense to add, its group known → what the expense form starts from.
+async function draft(query, askCtx) {
+    const [group, { categories }, { currencies }] = await Promise.all([
+        groupServiceNeo4j.getGroupById(query.group.id, askCtx.meId),
+        categoryServiceNeo4j.getAllCategories(query.group.id),
+        currencyServiceNeo4j.getAllCurrencies(),
+    ]);
+    if (!group.success) throw new Error('group not found');
+    const g = group.groups[0];
+    const members = g.members.map(m => ({ id: m.id, name: m.name }));
+    const ctx = {
+        today: askCtx.today,
+        meId: askCtx.meId,
+        members,
+        groupIso: g.iso,
+        // Codes only: sentenceExpense.js names them (symbol, English name) with Intl.
+        currencies: currencies.map(c => ({ iso: c.iso })),
+        // Expenses go in a leaf category: no parents in the list.
+        categories: categories.filter(c => !categories.some(x => x.parentId === c.id)).map(c => ({ id: c.id, name: c.name })),
+        sentence: query.sentence,
+    };
+    const result = sentenceExpense.mapResult(await askModel(sentenceExpense.buildMessages(ctx), sentenceExpense.SCHEMA), ctx);
+    if (!result) throw new LlmError('unreadable');
+    if (!result.filled.length) return { kind: 'ask', message: 'I couldn\'t make an expense of that. Try for example “I paid 42 for dinner with Bram yesterday”.', options: [], flags: result.flags };
+    const category = ctx.categories.find(c => c.id === result.prefill.categoryId)?.name ?? null;
+    return { kind: 'add', query, group: query.group, members, category, ...result };
+}
+
 // A query with every name matched → the answer.
 async function answer(query, ctx) {
+    if (query.kind === 'add') return draft(query, ctx);
     const person = v => (v?.me ? ctx.meId : v?.id);
     const groupId = query.group?.id;
     if (query.kind === 'balance') return { kind: 'balance', query, people: await lookups.balance(ctx.meId, { personId: query.person?.id, groupId }) };
@@ -210,9 +169,10 @@ async function answer(query, ctx) {
 }
 
 router.post('/ask', requireAdmin,
-    (req, res, next) => (sentenceOn() ? next() : res.status(404).json({ error: 'Not available' })),
+    (req, res, next) => (askOn() ? next() : res.status(404).json({ error: 'Not available' })),
     askContext,
-    (req, res, next) => (res.locals.query ? next() : askLimiter(req, res, next)),
+    // Picking a name of a lookup needs no model; a picked group for an expense does.
+    (req, res, next) => (res.locals.query && res.locals.query.kind !== 'add' ? next() : askLimiter(req, res, next)),
     async (req, res) => {
         const { ctx } = res.locals;
         const started = Date.now();
@@ -220,18 +180,18 @@ router.post('/ask', requireAdmin,
         try {
             let { query } = res.locals;
             if (!query) {
-                const [system, user] = expenseChat.buildMessages(ctx);
-                const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || undefined;
-                const raw = await chatJson({ system: system.content, user: user.content, schema: expenseChat.SCHEMA, timeoutMs });
-                const mapped = expenseChat.mapAnswer(raw, ctx);
+                const mapped = expenseChat.mapAnswer(await askModel(expenseChat.buildMessages(ctx), expenseChat.SCHEMA), ctx);
                 if (!mapped) throw new LlmError('unreadable');
                 if (mapped.problem) { outcome = 'unclear'; return res.json({ kind: 'ask', message: mapped.problem, options: [] }); }
                 query = mapped.query;
             }
-            if (query.kind === 'add' || query.kind === 'other') { outcome = query.kind; return res.json({ kind: query.kind }); }
+            if (query.kind === 'other') { outcome = 'other'; return res.json({ kind: 'other' }); }
             const named = expenseChat.resolveNames(query, ctx);
             if (named.ask) { outcome = 'unclear'; return res.json({ kind: 'ask', query: named.query, ...named.ask }); }
-            res.json(await answer(named.query, ctx));
+            const result = await answer(named.query, ctx);
+            if (result.kind === 'add') outcome = 'add';
+            else if (result.kind === 'ask') outcome = 'unclear';
+            res.json(result);
         } catch (err) {
             if (!(err instanceof LlmError)) {
                 outcome = 'error';

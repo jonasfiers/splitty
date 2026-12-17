@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate } from 'react-router'
+import { Link, Navigate, useLocation } from 'react-router'
 import client from '../api/client'
 import PageHeader from '../components/PageHeader/PageHeader.jsx'
 import { List, ListRow } from '../components/List/List.jsx'
@@ -7,32 +7,32 @@ import Icon from '../components/Icon/Icon.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { formatCurrency } from '../utils/currency.js'
 import { answerInWords } from '../utils/askAnswer.js'
+import { keepTurns, keptTurns } from '../utils/askChat.js'
 import { localToday } from '../utils/time.js'
 
 // Ask Splitty (2026-12-17, admins only): questions about the user's own
-// balances and expenses. The home model only works out what is asked;
-// Splitty looks it up and utils/askAnswer.js puts it into words. Read-only.
-const CLIENT_TIMEOUT_MS = 25000
-const EXAMPLES = ['Who owes me money?', 'How much did we spend last month?', 'What was the most expensive thing this year?']
-const CAN_DO = 'I can tell you who owes whom, how much was spent, and find expenses.'
-const OTHER = {
-  add: 'I can\'t add expenses yet. Open a group, tap +, and use “Type it as a sentence”.',
-  other: `I can't help with that. ${CAN_DO}`,
-}
-
-// The conversation, kept while the app is open (so an expense opened from an
-// answer leads back to it), in memory only, and only for who had it.
-let kept = { userId: null, turns: [] }
+// balances and expenses, and adding one by typing it. The home model only
+// works out what is asked or said; Splitty looks it up and
+// utils/askAnswer.js puts it into words. An expense opens in the normal form
+// to check: only saving it there adds it.
+//
+// Opened from a group's expense form, location state `group` ({ id, name })
+// is where an expense goes when the sentence names no other.
+const CLIENT_TIMEOUT_MS = 45000 // an expense takes two model calls
+const EXAMPLES = ['I paid 42 for dinner yesterday', 'Who owes me money?', 'How much did we spend last month?']
+const CAN_DO = 'I can tell you who owes whom, how much was spent, find expenses, and add one if you type who paid what.'
+const OTHER = `I can't help with that. ${CAN_DO}`
 
 export default function AskPage() {
   const { currentUser, askSplitty } = useAuth()
-  const [turns, setTurns] = useState(() => (kept.userId === currentUser?.id ? kept.turns : [])) // { question, answer?, problem? }
+  const [turns, setTurns] = useState(() => keptTurns(currentUser?.id))
   const [question, setQuestion] = useState('')
+  const group = useLocation().state?.group
   const [busy, setBusy] = useState(false)
   const pending = useRef(null)
   const end = useRef(null)
 
-  useEffect(() => { kept = { userId: currentUser?.id, turns: turns.filter(t => t.answer || t.problem) } }, [turns, currentUser?.id])
+  useEffect(() => { keepTurns(currentUser?.id, turns.filter(t => t.answer || t.problem)) }, [turns, currentUser?.id])
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => { if (turns.length) end.current?.scrollIntoView({ block: 'end' }) }, [turns])
 
@@ -41,12 +41,13 @@ export default function AskPage() {
   const send = async (label, body) => {
     if (busy) return
     setBusy(true)
-    setTurns(t => [...t, { question: label }])
+    const id = `${Date.now()}`
+    setTurns(t => [...t, { id, question: label }])
     const abort = new AbortController()
     pending.current = abort
-    const finish = result => setTurns(t => [...t.slice(0, -1), { question: label, ...result }])
+    const finish = result => setTurns(t => [...t.slice(0, -1), { id, question: label, ...result }])
     try {
-      const { data } = await client.post('/admin/ask', { ...body, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
+      const { data } = await client.post('/admin/ask', { ...body, groupId: group?.id, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
       finish({ answer: data })
     } catch (err) {
       if (err?.code === 'ERR_CANCELED') return
@@ -62,7 +63,7 @@ export default function AskPage() {
     const q = text.trim()
     if (q.length < 3 || busy) return
     setQuestion('')
-    send(q, { question: q, previous: turns.findLast(t => t.answer?.query)?.answer.query })
+    send(q, { question: q, previous: turns.findLast(t => t.answer?.query && t.answer.query.kind !== 'add')?.answer.query })
   }
   const pick = (answer, option) => send(option.label, { previous: answer.query, pick: { field: answer.field, id: option.id } })
 
@@ -82,11 +83,11 @@ export default function AskPage() {
           </div>
         )}
         {turns.map((t, i) => (
-          <div key={i} className="ask-turn">
+          <div key={t.id} className="ask-turn">
             <p className="ask-question">{t.question}</p>
             {t.problem ? <p className="ask-answer ask-problem">{t.problem}</p>
-              : t.answer ? <Answer answer={t.answer} onPick={i === turns.length - 1 && !busy ? pick : null} />
-              : <p className="ask-answer ask-waiting">Looking it up…</p>}
+              : t.answer ? <Answer turn={t} meId={currentUser?.id} onPick={i === turns.length - 1 && !busy ? pick : null} />
+              : <p className="ask-answer ask-waiting">One moment…</p>}
           </div>
         ))}
         <div ref={end} className="ask-end" />
@@ -94,19 +95,21 @@ export default function AskPage() {
       <form className="ask-form" onSubmit={e => { e.preventDefault(); ask(question) }}>
         <input
           value={question} onChange={e => setQuestion(e.target.value)} maxLength={300}
-          placeholder="Ask about your expenses" aria-label="Your question" enterKeyHint="send" autoComplete="off"
+          placeholder={group?.name ? `Add to ${group.name}, or ask` : 'Ask, or add an expense'} aria-label="Your question or expense" enterKeyHint="send" autoComplete="off"
         />
-        <button type="submit" className="btn btn-primary" disabled={busy || question.trim().length < 3}>Ask</button>
+        <button type="submit" className="btn btn-primary" disabled={busy || question.trim().length < 3}>Send</button>
       </form>
     </div>
   )
 }
 
-function Answer({ answer, onPick }) {
+function Answer({ turn, meId, onPick }) {
+  const { answer } = turn
   if (answer.kind === 'ask') {
     return (
       <div className="ask-answer">
         <p>{answer.message}</p>
+        <Flags flags={answer.flags} />
         {answer.options.length > 0 && onPick && (
           <div className="ask-options">
             {answer.options.map(o => <button key={o.id} type="button" className="ask-option" onClick={() => onPick(answer, o)}>{o.label}</button>)}
@@ -115,8 +118,8 @@ function Answer({ answer, onPick }) {
       </div>
     )
   }
-  if (OTHER[answer.kind]) return <p className="ask-answer">{OTHER[answer.kind]}</p>
-  const { text, scope, rows } = answerInWords(answer)
+  if (answer.kind === 'other') return <p className="ask-answer">{OTHER}</p>
+  const { text, scope, rows } = answerInWords(answer, meId)
   return (
     <div className="ask-answer">
       <p className="ask-text">{text}</p>
@@ -134,7 +137,19 @@ function Answer({ answer, onPick }) {
           ))}
         </List>
       )}
-      <p className="ask-scope"><Icon name="search" /> {scope}</p>
+      <p className="ask-scope"><Icon name={answer.kind === 'add' ? 'receipt' : 'search'} /> <span>{scope}</span></p>
+      {answer.kind === 'add' && (turn.added ? (
+        <p className="ask-added"><Link to={turn.added}>Added. See the expense</Link></p>
+      ) : <>
+        <Flags flags={answer.flags} />
+        <Link
+          className="btn btn-primary ask-save" to={`/groups/${answer.group.id}/expenses/new`}
+          state={{ prefill: answer.prefill, asked: { turnId: turn.id, filled: answer.filled, flags: answer.flags } }}
+        >Check and save</Link>
+      </>)}
     </div>
   )
 }
+
+// What a sentence said that could not be filled in.
+const Flags = ({ flags }) => (flags?.length > 0 ? <ul className="sentence-flags">{flags.map((f, i) => <li key={i}>{f.message}</li>)}</ul> : null)

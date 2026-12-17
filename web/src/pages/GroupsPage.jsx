@@ -101,7 +101,7 @@ export default function GroupsPage() {
           <TodayTrip />
           {/* What is open now, across all groups: per person, netted over groups, one total per currency */}
           <HomeBalance balances={balances} />
-          {askSplitty && <Link to="/admin/ask" className="sentence-entry"><Icon name="sparkles" /><span>Ask about your expenses</span></Link>}
+          {askSplitty && <Link to="/admin/ask" className="sentence-entry"><Icon name="sparkles" /><span>Ask, or add an expense</span></Link>}
 
           <div className="home-section-head">
             <div className="section-label">Groups</div>

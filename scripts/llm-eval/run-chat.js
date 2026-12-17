@@ -6,7 +6,7 @@
 // Wrong ones are split in "refused" (it asked or gave up: harmless) and
 // "WRONG" (it would have answered something else). Manual, like run.js.
 //
-//   LLM_URL=https://llm.example.org node scripts/llm-eval/run-chat.js [--fresh | --fresh2] [case-id ...]
+//   LLM_URL=https://llm.example.org node scripts/llm-eval/run-chat.js [--fresh | --fresh2 | --add] [case-id ...]
 //
 // --fresh, --fresh2: held-out sets, written before their first run and not used to tune the prompt
 //
@@ -28,7 +28,7 @@ const CATEGORIES = [['Food'], ['Groceries', 'Food'], ['Restaurants', 'Food'], ['
 const base = { today: '2026-12-17', meId: 'anna', groups: GROUPS, people: PEOPLE, categories: CATEGORIES };
 const NAMES = ['group', 'person', 'share_of', 'paid_by', 'category'];
 
-const FILE = process.argv.includes('--fresh2') ? 'questions-fresh2.json' : process.argv.includes('--fresh') ? 'questions-fresh.json' : 'questions.json';
+const FILE = process.argv.includes('--add') ? 'questions-add.json' : process.argv.includes('--fresh2') ? 'questions-fresh2.json' : process.argv.includes('--fresh') ? 'questions-fresh.json' : 'questions.json';
 const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, FILE), 'utf8'));
 const asSent = q => Object.fromEntries(Object.entries(q).map(([k, v]) => [k, NAMES.includes(k) ? (v === 'me' ? { me: true } : { id: v }) : v]));
 const flat = q => Object.fromEntries(Object.entries(q).map(([k, v]) => [k, NAMES.includes(k) ? (v.me ? 'me' : v.id ?? `?${v.said}`) : v]));
@@ -48,14 +48,14 @@ async function main() {
             raw = await chatJson({ system: system.content, user: user.content, schema: chat.SCHEMA, timeoutMs: 90000 });
             const mapped = chat.mapAnswer(raw, ctx);
             if (!mapped || mapped.problem) got = { kind: 'problem' };
-            else { const r = chat.resolveNames(mapped.query, ctx); got = flat(r.query); ask = r.ask?.field ?? null; }
+            else { const r = chat.resolveNames(mapped.query, ctx); got = flat(r.query); delete got.sentence; ask = r.ask?.field ?? null; }
         } catch (err) { got = { kind: `error ${err.message}` }; }
         const took = Date.now() - started;
         ms += took; runs++;
-        const ok = c.ask ? ask === c.ask : !ask && key(got, c.loose) === key(c.expect, c.loose);
+        const ok = c.not ? got.kind !== c.not : c.kind || (c.expect?.kind === 'add' && !c.expect.group) ? got.kind === (c.kind ?? 'add') : c.ask ? ask === c.ask : !ask && key(got, c.loose) === key(c.expect, c.loose);
         const soft = !ok && (ask || ['problem', 'other'].includes(got.kind) || got.kind.startsWith('error'));
         if (ok) right++; else if (soft) refused++;
-        console.log(`${ok ? 'ok     ' : soft ? 'refused' : 'WRONG  '} ${c.id.padEnd(18)} ${String(took).padStart(6)} ms${ok ? '' : `  ${c.q}\n          want ${c.ask ? `to ask for ${c.ask}` : JSON.stringify(c.expect)}\n          got  ${JSON.stringify(got)}${ask ? ` asks ${ask}` : ''}\n          raw  ${JSON.stringify(raw)}`}`);
+        console.log(`${ok ? 'ok     ' : soft ? 'refused' : 'WRONG  '} ${c.id.padEnd(18)} ${String(took).padStart(6)} ms${ok ? '' : `  ${c.q}\n          want ${c.ask ? `to ask for ${c.ask}` : JSON.stringify(c.expect ?? c.kind ?? `not ${c.not}`)}\n          got  ${JSON.stringify(got)}${ask ? ` asks ${ask}` : ''}\n          raw  ${JSON.stringify(raw)}`}`);
     }
     const pct = runs ? (100 * right) / runs : 0;
     console.log(`\n${right}/${runs} right (${pct.toFixed(0)}%), ${refused} refused, ${runs - right - refused} wrong; ${runs ? Math.round(ms / runs) : 0} ms on average`);

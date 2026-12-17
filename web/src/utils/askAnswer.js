@@ -1,7 +1,7 @@
 import { formatCurrency, formatDate } from './currency.js'
 
 // Puts an answer of POST /admin/ask ("Ask Splitty", 2026-12-17) into words:
-// { text, scope, rows }. The API looks it up (api/expenseLookups.js); the home
+// { text, scope, rows }, or an expense to add. The API looks it up (api/expenseLookups.js); the home
 // model never sees or writes an amount.
 //
 // text:  the answer itself
@@ -87,7 +87,24 @@ function findWords({ query: q, found, totals, expenses: shown }) {
   return { text: rows.length < found ? `${ORDER[q.sort]} of ${all}:` : `I found ${all}:`, rows }
 }
 
-export function answerInWords(answer) {
+// An expense to add, as the form will open with it: what the sentence did
+// not say is the form's own default (today, paid by me, everyone equally).
+function addWords({ prefill: p, members, category, group }, meId) {
+  const who = id => (id === meId ? 'you' : name(members.find(m => m.userId === id || m.id === id) ?? { name: 'someone' }))
+  const inIt = p.shares?.filter(s => s.included) ?? []
+  const split = !p.shares ? 'split equally with everyone'
+    : p.split === 'amounts' ? list(inIt.map(s => `${who(s.userId)} ${formatCurrency(s.amount, p.currencyIso)}`))
+    : inIt.length === 1 ? `for ${who(inIt[0].userId)}`
+    : `split equally between ${list(inIt.map(s => who(s.userId)))}`
+  return {
+    text: [p.description || 'New expense', p.amount ? formatCurrency(p.amount, p.currencyIso) : 'no amount yet'].join(', '),
+    rows: [],
+    scope: [group.name, p.date ? formatDate(p.date) : 'today', `paid by ${who(p.paidByUserId ?? meId)}`, split, category ?? 'no category yet'].join(' · '),
+  }
+}
+
+export function answerInWords(answer, meId) {
+  if (answer.kind === 'add') return addWords(answer, meId)
   const words = { balance: balanceWords, spending: spendingWords, find: findWords }[answer.kind](answer)
   return { ...words, scope: scopeOf(answer) }
 }

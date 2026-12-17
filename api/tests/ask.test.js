@@ -108,8 +108,7 @@ test('a "which one?" answered by picking: no second model call', async () => {
     assert.equal(fake.requests.length, n);
 });
 
-test('adding and the rest are only named; garbage and a model that is down too', async () => {
-    assert.deepEqual((await ask(anna, 'add 5 euro', { kind: 'add' })).body, { kind: 'add' });
+test('the rest is only named; garbage and a model that is down too', async () => {
     assert.deepEqual((await ask(anna, 'delete everything', { kind: 'other' })).body, { kind: 'other' });
     fake.reply = { content: 'Sure!' };
     assert.equal((await olga.api.post('/admin/ask', { question: 'what now' })).status, 422);

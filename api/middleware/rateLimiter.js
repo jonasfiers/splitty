@@ -26,15 +26,13 @@ const apiLimiter = rateLimit({
 // The home model (routes/admin.js): each call keeps it busy for seconds, and
 // Home Assistant's voice assistant shares it. Counted per user (admins,
 // signed in), after the admin check.
-const modelLimiter = (limit, message) => rateLimit({
+const askLimiter = rateLimit({
     windowMs: 60 * 1000,
-    limit,
+    limit: 15,
     keyGenerator: req => req.user.id,
-    message: { error: 'busy', message },
+    message: { error: 'busy', message: 'Too many questions in a minute, try again in a moment.' },
     standardHeaders: 'draft-7',
     legacyHeaders: false,
 });
-const sentenceLimiter = modelLimiter(10, 'Too many sentences in a minute, try again in a moment.');
-const askLimiter = modelLimiter(15, 'Too many questions in a minute, try again in a moment.');
 
-module.exports = { authLimiter, apiLimiter, sentenceLimiter, askLimiter };
+module.exports = { authLimiter, apiLimiter, askLimiter };

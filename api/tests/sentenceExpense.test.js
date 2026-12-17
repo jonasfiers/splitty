@@ -126,7 +126,7 @@ test('"$" and "dollars" alone: only the form\'s or the group\'s own dollar, neve
     assert.deepEqual(messages(map('$30', { amount: 30, currency: '$' })), ['Which dollar? Not set: $'], 'not US dollars either');
     assert.equal(map('$30', { amount: 30, currency: '$' }, { ...prod, groupIso: 'TWD' }).prefill.currencyIso, 'TWD', 'a TWD group: its own dollar');
     assert.equal(map('30 dollars', { amount: 30, currency: 'dollars' }, { ...prod, groupIso: 'TWD' }).prefill.currencyIso, 'TWD');
-    assert.equal(map('$30', { amount: 30, currency: '$' }, { ...prod, defaultIso: 'TWD' }).prefill.currencyIso, 'TWD', 'the form set to TWD');
+    assert.equal(map('$30', { amount: 30, currency: '$' }, { ...prod, groupIso: 'TWD' }).prefill.currencyIso, 'TWD', 'a TWD group');
     assert.equal(map('$30', { amount: 30, currency: '$' }, { groupIso: 'USD' }).prefill.currencyIso, 'USD');
     // Named explicitly: that one if enabled, else a flag.
     assert.equal(map('NT$30', { amount: 30, currency: 'NT$' }, prod).prefill.currencyIso, 'TWD');
@@ -138,19 +138,19 @@ test('"$" and "dollars" alone: only the form\'s or the group\'s own dollar, neve
 
 test('the form\'s currency, when the sentence names none, is what the amount is in', () => {
     // The form is on JPY (picked by hand or by an earlier sentence): 0 decimals.
-    const jpy = map('Ramen 1250 with Bram', { amount: 1250 }, { defaultIso: 'JPY' });
+    const jpy = map('Ramen 1250 with Bram', { amount: 1250 }, { groupIso: 'JPY' });
     assert.equal(jpy.prefill.currencyIso, 'JPY');
     assert.equal(jpy.prefill.amount, 1250);
     assert.ok(!jpy.filled.includes('currencyIso'));
     // The form on EUR: 2 decimals.
-    const eur = map('Coffee 12,50 with Bram', { amount: 12.5 }, { defaultIso: 'EUR' });
+    const eur = map('Coffee 12,50 with Bram', { amount: 12.5 }, { groupIso: 'EUR' });
     assert.deepEqual([eur.prefill.currencyIso, eur.prefill.amount], ['EUR', 1250]);
     // A sentence in yen on a euro form: yen, marked.
-    const yen = map('I paid 3000 yen for ramen', { amount: 3000, currency: 'yen' }, { defaultIso: 'EUR' });
+    const yen = map('I paid 3000 yen for ramen', { amount: 3000, currency: 'yen' }, { groupIso: 'EUR' });
     assert.deepEqual([yen.prefill.currencyIso, yen.prefill.amount], ['JPY', 3000]);
     assert.ok(yen.filled.includes('currencyIso'));
     // 12,50 on a yen form cannot be: left empty, said.
-    const bad = map('Coffee 12,50', { amount: 12.5 }, { defaultIso: 'JPY' });
+    const bad = map('Coffee 12,50', { amount: 12.5 }, { groupIso: 'JPY' });
     assert.equal(bad.prefill.amount, undefined);
     assert.match(messages(bad)[0], /more than 0 decimals/);
 });

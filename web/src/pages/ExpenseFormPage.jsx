@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate, useLocation } from 'react-router'
+import { Link, useParams, useNavigate, useLocation } from 'react-router'
 import client from '../api/client'
 import CurrencyInput from '../components/CurrencyInput/CurrencyInput.jsx'
 import { formatCurrency } from '../utils/currency.js'
@@ -16,8 +16,8 @@ import Picker from '../components/Picker/Picker.jsx'
 import { Avatar } from '../components/Avatar.jsx'
 import DatePicker from '../components/DatePicker/DatePicker.jsx'
 import { getOnce } from '../utils/cache.js'
+import { markAdded } from '../utils/askChat.js'
 import { PickedReceipts, uploadReceipt, uploadError } from '../components/Receipts/Receipts.jsx'
-import SentenceSheet from '../components/SentenceSheet/SentenceSheet.jsx'
 import Icon from '../components/Icon/Icon.jsx'
 
 function recalculate(shares, total, payerId) {
@@ -48,12 +48,14 @@ const today = () => new Date().toISOString().slice(0, 10)
 
 export default function ExpenseFormPage() {
   const { id, groupId } = useParams()
-  const { currentUser, sentenceExpense } = useAuth()
+  const { currentUser, askSplitty } = useAuth()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   // Set when the form is opened from a trip item: the expense starts from the
   // item's details and is linked back to it once saved.
-  const { tripItem, prefill } = useLocation().state ?? {}
+  // From Ask Splitty (utils/askChat.js), `asked`: { turnId, filled, flags },
+  // which fields the sentence filled in and what it could not.
+  const { tripItem, prefill, asked } = useLocation().state ?? {}
 
   // A new expense starts from a prefill once the lists are loaded (applyPrefill).
   const [form, setForm] = useState({
@@ -80,20 +82,15 @@ export default function ExpenseFormPage() {
   // The amount an edited expense was loaded with: filling it in is not a
   // change by the user and must not re-split the loaded shares.
   const loaded = useRef(null)
-  // Expense from a sentence (admins): the sheet, its text, the fields it
-  // filled in (marked "from sentence" until the user changes them) and what
-  // it could not fill in.
-  const [sentenceOpen, setSentenceOpen] = useState(false)
-  const [sentence, setSentence] = useState('')
-  const [marked, setMarked] = useState(() => new Set())
-  const [flags, setFlags] = useState([])
+  // The fields Ask Splitty filled in, marked until the user changes them.
+  const [marked, setMarked] = useState(() => new Set(asked?.filled))
   const unmark = field => setMarked(m => {
     if (!m.has(field)) return m
     const next = new Set(m)
     next.delete(field)
     return next
   })
-  const note = field => (marked.has(field) ? 'from sentence' : undefined)
+  const note = field => (marked.has(field) ? 'from the chat' : undefined)
 
   // The split from a prefill's shares ([{ userId, included, amount? }], or
   // none: everyone): split 'amounts' keeps their amounts, otherwise the
@@ -201,53 +198,6 @@ export default function ExpenseFormPage() {
     setShares(prev => (isEqualSplit(prev) ? recalculate(prev, form.amount, form.paidByUserId) : prev))
   }, [form.amount])
 
-  // The form as it was before the first sentence (a trip item's details,
-  // what the user typed): a later sentence that does not state a field an
-  // earlier one filled puts that field back to this, so sentences do not
-  // pile up. Fields the user changed by hand since are not marked any more
-  // and stay as they are.
-  const beforeSentence = useRef(null)
-  const back = field => marked.has(field) && beforeSentence.current
-  // The currency an amount without one is in: the form's, or the one from
-  // before the sentences when the earlier sentence set it (and its amount is
-  // going back too, or empty). The server converts with it.
-  const sentenceCurrency = () => (back('currencyIso') && (marked.has('amount') || !form.amount)
-    ? beforeSentence.current.form.currencyIso
-    : form.currencyIso)
-
-  // A sentence's answer (`filled`: what the sentence stated) onto the form.
-  // A description is only filled in when there is none yet or an earlier
-  // sentence wrote it: a trip item's title or the user's own stays.
-  const fillFromSentence = ({ prefill: p, filled, flags: left }) => {
-    beforeSentence.current ??= { form, shares }
-    const was = beforeSentence.current
-    const said = f => filled.includes(f)
-    const descriptionFree = !form.description || marked.has('description')
-    const value = (field, from) => (said(field) ? from : back(field) ? was.form[field] : form[field])
-    const next = {
-      description: said('description') && descriptionFree ? p.description : back('description') ? was.form.description : form.description,
-      categoryId: value('categoryId', p.categoryId),
-      date: value('date', p.date),
-      amount: value('amount', p.amount),
-      paidByUserId: value('paidByUserId', p.paidByUserId),
-      // Always the server's: the currency the amounts are in.
-      currencyIso: p.currencyIso || form.currencyIso,
-    }
-    setForm(f => ({ ...f, ...next }))
-    if (said('shares')) applyShares(p, users, next.amount, next.paidByUserId)
-    else if (back('shares')) {
-      loaded.current = null
-      setShares(isEqualSplit(was.shares) ? recalculate(was.shares, next.amount, next.paidByUserId) : was.shares)
-    }
-    // Shares neither said nor from a sentence: the amount effect re-splits an
-    // equal split for a new amount, as when the user types one.
-    const stillMarked = [...marked].filter(f => (!said(f) && !back(f)) || (f === 'currencyIso' && next.currencyIso !== was.form.currencyIso))
-    setMarked(new Set([...stillMarked, ...filled.filter(f => f !== 'description' || descriptionFree)]))
-    setFlags(left)
-    setError('')
-    setSentenceOpen(false)
-  }
-
   const toggleMember = i => {
     unmark('shares')
     setShares(prev => {
@@ -298,6 +248,7 @@ export default function ExpenseFormPage() {
       } else {
         const { data } = await client.post('/expenses', { ...payload, shares: otherShares })
         expenseId = data.id
+        if (asked) markAdded(asked.turnId, `/groups/${form.groupId || groupId}/expenses/${expenseId}`)
         // The expense is saved; a receipt that fails is not a reason to undo
         // it: say so, and it can be added again on the expense's page.
         try {
@@ -315,6 +266,8 @@ export default function ExpenseFormPage() {
         return
       }
 
+      if (asked && !isEdit) { leaveTo(navigate, '/admin/ask'); return }
+
       // Saved: out of the form, back where it was opened from (the expense
       // for an edit, the group for a new one), so Back does not reopen it.
       leaveTo(navigate, isEdit ? `/groups/${form.groupId || groupId}/expenses/${id}` : form.groupId ? `/groups/${form.groupId}` : '/groups')
@@ -328,6 +281,7 @@ export default function ExpenseFormPage() {
 
   const backPath = tripItem && !isEdit
     ? `/trips/${tripItem.tripId}/items/${tripItem.id}`
+    : asked && !isEdit ? '/admin/ask'
     : isEdit && groupId ? `/groups/${groupId}/expenses/${id}`
     : groupId ? `/groups/${groupId}` : '/groups'
 
@@ -351,15 +305,15 @@ export default function ExpenseFormPage() {
       <div className="card form-card-wide">
         <form id="expense-form" onSubmit={handleSubmit}>
           {error && <p className="error">{error}</p>}
-          {sentenceExpense && !isEdit && groupId && (
-            <button type="button" className="sentence-entry" onClick={() => setSentenceOpen(true)}>
+          {askSplitty && !isEdit && groupId && !tripItem && !asked && !form.description && !Number(form.amount) && (
+            <Link to="/admin/ask" state={{ group: { id: groupId, name: groups.find(g => g.id === groupId)?.title } }} className="sentence-entry">
               <Icon name="sparkles" />
-              <span>Type it as a sentence</span>
-            </button>
+              <span>Type it in the chat</span>
+            </Link>
           )}
-          {flags.length > 0 && (
-            <ul className="sentence-flags" aria-label="Not filled in from the sentence">
-              {flags.map((f, i) => <li key={i}>{f.message}</li>)}
+          {asked?.flags.length > 0 && (
+            <ul className="sentence-flags" aria-label="Not filled in from the chat">
+              {asked.flags.map((f, i) => <li key={i}>{f.message}</li>)}
             </ul>
           )}
           {/* The expense | how it is split: side by side when the form is wide enough. */}
@@ -519,18 +473,6 @@ export default function ExpenseFormPage() {
           </div>}
         </form>
       </div>
-
-      {sentenceOpen && (
-        <SentenceSheet
-          groupId={groupId}
-          currencyIso={sentenceCurrency()}
-          sentence={sentence}
-          onSentence={setSentence}
-          willReplace={Boolean(form.description || Number(form.amount) || form.categoryId)}
-          onResult={fillFromSentence}
-          onClose={() => setSentenceOpen(false)}
-        />
-      )}
     </>
   )
 }

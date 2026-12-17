@@ -3290,8 +3290,8 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
 .card.cat-edit-card { padding: 16px; }
 /* Expense form */
 .expense-form-for { font-size: var(--fs-md); color: var(--text-3); margin: -8px 0 12px; }
-/* Expense from a sentence (admins): the row that opens the sheet, what the
-   sentence could not fill in, and the "from sentence" marker on a label. */
+/* Ask Splitty's way in (Home, a new expense), what a sentence could not
+   fill in, and the "from the chat" marker on a label. */
 .sentence-entry {
   display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 16px; padding: 10px 12px;
   border: 1px dashed var(--border-strong); border-radius: var(--r-md); background: transparent;
@@ -3304,14 +3304,11 @@ a.sentence-entry { text-decoration: none; }
   font-size: var(--fs-sm); color: var(--text-2);
 }
 .sentence-flags li + li { margin-top: 2px; }
-.sentence-problem p { margin: 0; }
-.sentence-problem ul { margin: 6px 0 0; padding-left: 18px; }
 .field-mark {
   display: inline-block; vertical-align: 1px; line-height: 1.5; padding: 0 7px; margin: 0;
   font-weight: 500; font-size: var(--fs-xs); color: var(--accent-text); background: var(--accent-light);
   border-radius: 999px; text-transform: none; letter-spacing: 0; white-space: nowrap;
 }
-.sentence-sheet textarea { resize: vertical; }
 /* Ask Splitty (admins): questions on the right, answers on the left, the
    field at the bottom of the page. */
 .ask { display: flex; flex-direction: column; min-height: calc(100dvh - var(--nav-h) - env(safe-area-inset-bottom) - 44px); }
@@ -3332,6 +3329,9 @@ a.sentence-entry { text-decoration: none; }
   color: var(--text); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer;
 }
 .ask-option:hover { background: var(--accent-light); }
+.ask-answer .sentence-flags { margin: 12px 0 0; }
+.ask-save { margin-top: 12px; }
+.ask-answer .ask-added { margin: 12px 0 0; font-weight: 600; }
 .ask-end { height: 16px; }
 .ask-form { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 0; background: var(--bg); }
 .ask-form input {
