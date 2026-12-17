@@ -2,6 +2,7 @@
 // npm test -w web (deploy.sh runs it with the web build).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { settlePlan, between } from './settlePlan.js'
 
 const m = (id, balance) => ({ id, balance })
@@ -50,4 +51,17 @@ test('between(): what two people settle, from my side', () => {
   assert.equal(between(plan, 'ann', 'bob'), 600)
   assert.equal(between(plan, 'bob', 'ann'), -600)
   assert.equal(between(plan, 'bob', 'cas'), 0)
+})
+
+test('the API\'s copy (api/settlePlan.js) gives the same plans', () => {
+  const api = createRequire(import.meta.url)('../../../api/settlePlan.js')
+  let seed = 7
+  const random = n => { seed = (seed * 16807) % 2147483647; return seed % n }
+  for (let i = 0; i < 300; i++) {
+    const members = Array.from({ length: 2 + random(6) }, (_, k) => m(`u${k}`, random(20001) - 10000))
+    members[0].balance -= members.reduce((a, x) => a + x.balance, 0)
+    const plan = settlePlan(members)
+    assert.deepEqual(api.settlePlan(members), plan)
+    assert.equal(api.between(plan, 'u0', 'u1'), between(plan, 'u0', 'u1'))
+  }
 })

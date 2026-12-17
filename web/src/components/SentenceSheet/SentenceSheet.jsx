@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import client from '../../api/client'
 import Sheet, { SheetActions } from '../Sheet/Sheet.jsx'
 import Field from '../Field/Field.jsx'
+import { localToday } from '../../utils/time.js'
 
 // Expense from a sentence (2026-12-10, admins only): the user types or
 // dictates one sentence ("I paid 42 for dinner with Anna"), the home model
@@ -16,12 +17,6 @@ import Field from '../Field/Field.jsx'
 // and closes the sheet
 const UNAVAILABLE = 'The assistant isn\'t available right now. Fill in the form yourself.'
 const CLIENT_TIMEOUT_MS = 25000
-
-// This device's date as YYYY-MM-DD, for "yesterday" and "last Friday".
-const localToday = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 export default function SentenceSheet({ groupId, currencyIso, sentence, onSentence, willReplace, onResult, onClose }) {
   const [reading, setReading] = useState(false)

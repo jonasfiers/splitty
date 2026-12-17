@@ -3297,6 +3297,7 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
   border: 1px dashed var(--border-strong); border-radius: var(--r-md); background: transparent;
   color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; text-align: left; cursor: pointer;
 }
+a.sentence-entry { text-decoration: none; }
 .sentence-entry:hover { background: var(--accent-light); }
 .sentence-flags {
   margin: 0 0 16px; padding: 8px 12px 8px 28px; border-radius: var(--r-md); background: var(--surface-2);
@@ -3311,6 +3312,32 @@ button.trip-chip { font-family: inherit; cursor: pointer; }
   border-radius: 999px; text-transform: none; letter-spacing: 0; white-space: nowrap;
 }
 .sentence-sheet textarea { resize: vertical; }
+/* Ask Splitty (admins): questions on the right, answers on the left, the
+   field at the bottom of the page. */
+.ask { display: flex; flex-direction: column; min-height: calc(100dvh - var(--nav-h) - env(safe-area-inset-bottom) - 44px); }
+.ask-turns { flex: 1; }
+.ask-turn + .ask-turn { margin-top: 20px; }
+.ask-question {
+  width: fit-content; max-width: 85%; margin: 0 0 10px auto; padding: 8px 14px; overflow-wrap: anywhere;
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg); background: var(--accent-light); color: var(--accent-text);
+}
+.ask-answer { margin: 0; max-width: 560px; }
+.ask-answer p { margin: 0 0 10px; }
+.ask-text { font-size: var(--fs-lg); font-weight: 600; }
+.ask-answer .ask-scope { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: var(--fs-sm); color: var(--text-3); }
+.ask-waiting, .ask-problem, .ask-start { color: var(--text-2); }
+.ask-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-option {
+  padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-pill); background: var(--surface);
+  color: var(--text); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer;
+}
+.ask-option:hover { background: var(--accent-light); }
+.ask-end { height: 16px; }
+.ask-form { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 0; background: var(--bg); }
+.ask-form input {
+  flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 16px; /* smaller makes iOS zoom in */
+}
 .share-row { align-items: center; margin-bottom: .4rem; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 10rem); }
 /* .form-group label would make it a block (no gap, no centring) */
 .form-group label.share-who { min-width: 0; margin-bottom: 0; display: flex; align-items: center; gap: .5rem; cursor: pointer; }

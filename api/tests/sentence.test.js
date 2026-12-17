@@ -34,7 +34,7 @@ after(async () => {
 
 test('off without LLM_URL: /admin/me says so and the endpoint is not there', async () => {
     const me = await anna.api.get('/admin/me');
-    assert.deepEqual(me.body, { isAdmin: true, sentenceExpense: false });
+    assert.deepEqual(me.body, { isAdmin: true, sentenceExpense: false, askSplitty: false });
     const res = await anna.api.post(URL_PATH, { groupId, sentence: 'I paid 10 for lunch' });
     assert.equal(res.status, 404);
     assert.equal(fake.requests.length, 0);
@@ -42,8 +42,8 @@ test('off without LLM_URL: /admin/me says so and the endpoint is not there', asy
 
 test('on with LLM_URL, for admins only', async () => {
     await restartApi({ LLM_URL: fake.url, LLM_TIMEOUT_MS: '1500' });
-    assert.deepEqual((await anna.api.get('/admin/me')).body, { isAdmin: true, sentenceExpense: true });
-    assert.deepEqual((await bram.api.get('/admin/me')).body, { isAdmin: false, sentenceExpense: false });
+    assert.deepEqual((await anna.api.get('/admin/me')).body, { isAdmin: true, sentenceExpense: true, askSplitty: true });
+    assert.deepEqual((await bram.api.get('/admin/me')).body, { isAdmin: false, sentenceExpense: false, askSplitty: false });
     const res = await bram.api.post(URL_PATH, { groupId, sentence: 'I paid 10 for lunch' });
     assert.equal(res.status, 403);
     assert.equal(fake.requests.length, 0);

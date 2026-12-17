@@ -85,14 +85,25 @@ const sentenceAnswer = body => {
   return SENTENCE_RESULT
 }
 
+// Ask Splitty: an answer of each kind (api/routes/admin.js POST /ask).
+const askAnswer = body => {
+  if (body.pick) return { kind: 'balance', query: { kind: 'balance', person: { id: 'u2', name: 'Robin' } }, people: [{ id: 'u2', name: 'Robin', groups: [{ id: 'g1', title: 'Flatmates', iso: 'EUR', net: 1250 }] }] }
+  if (/owe/.test(body.question)) return { kind: 'ask', field: 'person', query: { kind: 'balance', person: { said: 'Rob' } }, message: 'Who do you mean?', options: [{ id: 'u2', label: 'Robin' }, { id: 'u3', label: 'Robert' }] }
+  return {
+    kind: 'find', query: { kind: 'find', sort: 'largest', count: 1 }, range: null, found: 3, totals: [{ iso: 'EUR', total: 9000 }],
+    expenses: [{ id: 'e1', groupId: 'g1', groupTitle: 'Flatmates', description: 'Groceries', date: day(-1), amount: 2500, iso: 'EUR', groupIso: 'EUR', base: 2500, share: null, paidByName: 'Robin' }],
+  }
+}
+
 // POST path → body (other writes answer { success: true }).
 const POSTS = [
+  [/^\/admin\/ask$/, (m, body) => askAnswer(body)],
   [/^\/admin\/expense-from-sentence$/, (m, body) => sentenceAnswer(body)],
 ]
 
 // GET path → body. Anything else answers {} (logged, so a test can show it).
 const ROUTES = [
-  [/^\/admin\/me$/, () => ({ isAdmin: state.admin, sentenceExpense: state.admin })],
+  [/^\/admin\/me$/, () => ({ isAdmin: state.admin, sentenceExpense: state.admin, askSplitty: state.admin })],
   [/^\/groups$/, () => ({ groups: [group] })],
   [/^\/groups\/g1$/, () => ({ group, members })],
   [/^\/groups\/g1\/members$/, () => ({ members })],

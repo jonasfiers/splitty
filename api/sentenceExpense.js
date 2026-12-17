@@ -121,27 +121,35 @@ function buildMessages(ctx) {
 
 const ME = new Set(['me', 'i', 'ik', 'myself', 'mij', 'mezelf', 'mijzelf', 'speaker']);
 
-// A name as the sentence wrote it → { userId } or { flag }. No case, no
-// accents; the full name, then the first name, then the start (3 letters or
-// more) of the name or of one of its words. Exactly one member must match at
-// the first step that finds any: two is a flag, never a pick.
-function resolveMention(text, members, meId) {
-    const shown = cleanText(text, NAME_MAX);
+// Whoever (or whatever: a group, a category) a written name can mean, among
+// `items` [{id, name}]. No case, no accents; the full name, then the first
+// name, then the start (3 letters or more) of the name or of one of its
+// words: the matches of the first step that finds any, so [] is nobody and
+// two or more is for the caller to ask about, never to pick from.
+function matchName(text, items) {
     const t = norm(text);
-    if (ME.has(t)) return { userId: meId };
-    const named = members.map(m => ({ id: m.id, full: norm(m.name), words: norm(m.name).split(' ') }));
+    if (!t) return [];
+    const named = items.map(item => ({ item, full: norm(item.name), words: norm(item.name).split(' ') }));
     const steps = [
         m => m.full === t,
         m => m.words[0] === t,
         m => t.length >= 3 && (m.full.startsWith(t) || m.words.some(w => w.startsWith(t))),
     ];
-    if (t) {
-        for (const step of steps) {
-            const found = named.filter(step);
-            if (found.length === 1) return { userId: found[0].id };
-            if (found.length > 1) return { flag: `${found.length === 2 ? 'Two' : 'Several'} members match ${shown}` };
-        }
+    for (const step of steps) {
+        const found = named.filter(step);
+        if (found.length) return found.map(m => m.item);
     }
+    return [];
+}
+
+// A name as the sentence wrote it → { userId } or { flag }: exactly one
+// member must match (matchName), two is a flag.
+function resolveMention(text, members, meId) {
+    const shown = cleanText(text, NAME_MAX);
+    if (ME.has(norm(text))) return { userId: meId };
+    const found = matchName(text, members);
+    if (found.length === 1) return { userId: found[0].id };
+    if (found.length > 1) return { flag: `${found.length === 2 ? 'Two' : 'Several'} members match ${shown}` };
     return { flag: `Not in this group: ${shown || '(no name)'}` };
 }
 
@@ -538,6 +546,6 @@ function mapShares(raw, ctx, { total, money, fill, flag, prefill }) {
 }
 
 module.exports = {
-    SCHEMA, SYSTEM, SENTENCE_MAX, cleanText, cleanSentence, buildMessages,
-    resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, currencyWritten, excluded, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
+    SCHEMA, SYSTEM, SENTENCE_MAX, NAME_MAX, ME, FIRST_PERSON, cleanText, norm, words, weekday, cleanSentence, buildMessages,
+    matchName, resolveMention, groundMention, resolveSaid, currencyNames, currencyInSentence, currencyWritten, excluded, pickToday, numbersIn, digitsInSentence, toMinor, splitByWeights, resolveCurrency, dateOk, mapResult,
 };

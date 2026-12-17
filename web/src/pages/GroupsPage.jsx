@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import LoadFailed from '../components/LoadFailed.jsx'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import client from '../api/client'
 import FabButton from '../components/FabButton/FabButton.jsx'
 import IconPicker from '../components/IconPicker/IconPicker.jsx'
@@ -8,6 +8,7 @@ import { formatCurrency } from '../utils/currency.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { timeAgo } from '../utils/time.js'
 import Loading from '../components/Loading.jsx'
+import Icon from '../components/Icon/Icon.jsx'
 import HomePanels from '../components/HomePanels.jsx'
 import TodayTrip from '../components/TodayTrip.jsx'
 import TabHeader from '../components/PageHeader/TabHeader.jsx'
@@ -23,7 +24,7 @@ import { openKeyboardNow } from '../utils/keyboard.js'
 
 export default function GroupsPage() {
   const navigate = useNavigate()
-  const { currentUser } = useAuth()
+  const { currentUser, askSplitty } = useAuth()
   const [balances, setBalances] = useState([]) // [{ iso, lent, owed }]: one per currency
   const [groups, setGroups] = useState([])
   const [currencies, setCurrencies] = useState([])
@@ -100,6 +101,7 @@ export default function GroupsPage() {
           <TodayTrip />
           {/* What is open now, across all groups: per person, netted over groups, one total per currency */}
           <HomeBalance balances={balances} />
+          {askSplitty && <Link to="/admin/ask" className="sentence-entry"><Icon name="sparkles" /><span>Ask about your expenses</span></Link>}
 
           <div className="home-section-head">
             <div className="section-label">Groups</div>

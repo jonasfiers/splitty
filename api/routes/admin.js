@@ -1,9 +1,11 @@
 const router = require('express').Router();
 const { userServiceNeo4j, groupServiceNeo4j, categoryServiceNeo4j, currencyServiceNeo4j } = require('../crudService');
 const requireAdmin = require('../middleware/requireAdmin');
-const { sentenceLimiter } = require('../middleware/rateLimiter');
+const { sentenceLimiter, askLimiter } = require('../middleware/rateLimiter');
 const { chatJson, LlmError } = require('../llmService');
 const sentenceExpense = require('../sentenceExpense');
+const expenseChat = require('../expenseChat');
+const lookups = require('../expenseLookups');
 
 // Mounted behind the auth middleware. Admin-only routes use middleware/requireAdmin.
 
@@ -14,7 +16,7 @@ router.get('/me', async (req, res) => {
     try {
         const role = await userServiceNeo4j.getRole(req.user.id);
         const isAdmin = role === 'admin';
-        res.json({ isAdmin, sentenceExpense: isAdmin && sentenceOn() });
+        res.json({ isAdmin, sentenceExpense: isAdmin && sentenceOn(), askSplitty: isAdmin && sentenceOn() });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to read role' });
@@ -143,6 +145,105 @@ router.post('/expense-from-sentence', requireAdmin,
             res.status(status).json({ error: err.code, message });
         } finally {
             console.log(`[sentence] user=${req.user.id} ms=${Date.now() - started} outcome=${outcome} flags=${flags}`);
+        }
+    });
+
+// ASK SPLITTY (2026-12-17): a question about the user's own expenses, admins
+// only, only while LLM_URL is set. The model says which lookup it is
+// (expenseChat.js), expenseLookups.js runs it as this user, and the app puts
+// the answer into words: no amount and no description goes to the model.
+//   { question, today, previous? }  a question, after `previous` (the query of
+//                                   the answer before it)
+//   { previous, pick: {field, id} } an option of a "which one?" picked: no
+//                                   model call
+// → { kind: 'balance' | 'spending' | 'find', query, range, … }, { kind:
+// 'ask', query, field, message, options } or { kind: 'add' | 'other' }.
+const ASK_ERRORS = {
+    unavailable: [503, 'The assistant isn\'t available right now. Try again later.'],
+    timeout: [504, 'The assistant took too long. Try again.'],
+    busy: [429, 'The assistant is busy, try again in a moment.'],
+    unreadable: [422, 'I didn\'t understand that. Try asking it differently.'],
+};
+
+async function askContext(req, res, next) {
+    const { previous, pick } = req.body ?? {};
+    let question = null;
+    if (!pick) {
+        const cleaned = sentenceExpense.cleanSentence(req.body?.question);
+        if (cleaned.error) return res.status(400).json({ error: cleaned.error.replace('a sentence', 'a question') });
+        question = cleaned.sentence;
+    }
+    try {
+        const [{ groups }, { categories }] = await Promise.all([groupServiceNeo4j.getAllGroups(req.user.id), categoryServiceNeo4j.getAllCategories()]);
+        const people = new Map(groups.flatMap(g => g.members).map(m => [m.id, { id: m.id, name: m.name }]));
+        const ctx = {
+            today: sentenceExpense.pickToday(req.body?.today),
+            meId: req.user.id,
+            groups: groups.map(g => ({ id: g.id, name: g.title, memberIds: g.members.map(m => m.id) })),
+            people: [...people.values()],
+            categories: categories.map(c => ({ id: c.id, name: c.name, fullName: c.full_name, parentId: c.parentId })),
+            question,
+        };
+        ctx.previous = expenseChat.cleanQuery(previous, ctx);
+        if (pick) {
+            const query = expenseChat.pick(ctx.previous, pick, ctx);
+            if (!query) return res.status(400).json({ error: 'That choice is no longer there. Ask again.' });
+            res.locals.query = query;
+        }
+        res.locals.ctx = ctx;
+        next();
+    } catch (err) {
+        console.error('[ask] context:', err.message);
+        res.status(500).json({ error: 'Failed to answer' });
+    }
+}
+
+// A query with every name matched → the answer.
+async function answer(query, ctx) {
+    const person = v => (v?.me ? ctx.meId : v?.id);
+    const groupId = query.group?.id;
+    if (query.kind === 'balance') return { kind: 'balance', query, people: await lookups.balance(ctx.meId, { personId: query.person?.id, groupId }) };
+    const range = expenseChat.rangeOf(query, ctx.today);
+    const filters = { groupId, categoryId: query.category?.id, text: query.text, paidBy: person(query.paid_by), shareOf: person(query.share_of), ...range };
+    if (query.kind === 'spending') return { kind: 'spending', query, range, totals: await lookups.spending(ctx.meId, filters) };
+    return { kind: 'find', query, range, ...await lookups.find(ctx.meId, { ...filters, sort: query.sort, count: query.count }) };
+}
+
+router.post('/ask', requireAdmin,
+    (req, res, next) => (sentenceOn() ? next() : res.status(404).json({ error: 'Not available' })),
+    askContext,
+    (req, res, next) => (res.locals.query ? next() : askLimiter(req, res, next)),
+    async (req, res) => {
+        const { ctx } = res.locals;
+        const started = Date.now();
+        let outcome = 'ok';
+        try {
+            let { query } = res.locals;
+            if (!query) {
+                const [system, user] = expenseChat.buildMessages(ctx);
+                const timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || undefined;
+                const raw = await chatJson({ system: system.content, user: user.content, schema: expenseChat.SCHEMA, timeoutMs });
+                const mapped = expenseChat.mapAnswer(raw, ctx);
+                if (!mapped) throw new LlmError('unreadable');
+                if (mapped.problem) { outcome = 'unclear'; return res.json({ kind: 'ask', message: mapped.problem, options: [] }); }
+                query = mapped.query;
+            }
+            if (query.kind === 'add' || query.kind === 'other') { outcome = query.kind; return res.json({ kind: query.kind }); }
+            const named = expenseChat.resolveNames(query, ctx);
+            if (named.ask) { outcome = 'unclear'; return res.json({ kind: 'ask', query: named.query, ...named.ask }); }
+            res.json(await answer(named.query, ctx));
+        } catch (err) {
+            if (!(err instanceof LlmError)) {
+                outcome = 'error';
+                console.error('[ask] failed:', err.name, err.code ?? '');
+                return res.status(500).json({ error: 'Failed to answer' });
+            }
+            outcome = err.code;
+            const [status, message] = ASK_ERRORS[err.code] ?? ASK_ERRORS.unavailable;
+            res.status(status).json({ error: err.code, message });
+        } finally {
+            // Never the question, the model's answer or what was found.
+            console.log(`[ask] user=${req.user.id} ms=${Date.now() - started} outcome=${outcome}`);
         }
     });
 

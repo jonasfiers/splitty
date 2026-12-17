@@ -1,0 +1,30 @@
+{
+  "_about": "Second held-out set (--fresh2), written after the fixes that followed questions-fresh.json. Not tuned on.",
+  "cases": [
+    { "id": "g-even", "q": "are Bram and I even?", "expect": { "kind": "balance", "person": "bram" } },
+    { "id": "g-total-owed", "q": "hoeveel krijg ik in totaal nog terug?", "expect": { "kind": "balance" } },
+    { "id": "g-flat-owe", "q": "Who do I owe in the flat?", "expect": { "kind": "balance", "group": "flat" } },
+    { "id": "g-chloe-nl", "q": "Wat krijg ik nog van Chloé van Lissabon?", "expect": { "kind": "balance", "person": "chloe", "group": "lisbon" } },
+    { "id": "g-flights", "q": "How expensive were the flights to Lisbon?", "expect": { "kind": "spending", "group": "lisbon", "category": "flights" } },
+    { "id": "g-furniture", "q": "Hoeveel hebben we al aan meubels uitgegeven?", "expect": { "kind": "spending", "category": "furniture" } },
+    { "id": "g-restaurants-me", "q": "my spending on restaurants in October", "expect": { "kind": "spending", "share_of": "me", "category": "restaurants", "period": "month", "month": 10 } },
+    { "id": "g-aug-2025", "q": "Wat gaven we uit in augustus 2025?", "expect": { "kind": "spending", "period": "month", "month": 8, "year": 2025 } },
+    { "id": "g-two-weeks", "q": "food spending past 2 weeks", "expect": { "kind": "spending", "category": "food", "period": "last_days", "days": 14 } },
+    { "id": "g-ski-total", "q": "total cost of the ski weekend", "expect": { "kind": "spending", "group": "ski" } },
+    { "id": "g-chloe-paid", "q": "How much has Chloé paid since 1 November?", "expect": { "kind": "spending", "paid_by": "chloe", "period": "dates", "from": "2026-11-01" } },
+    { "id": "g-netflix", "q": "how much is netflix costing us this year", "expect": { "kind": "spending", "text": "netflix", "period": "this_year" } },
+    { "id": "g-last-week-nl", "q": "uitgaven vorige week in de flat", "expect": { "kind": "spending", "group": "flat", "period": "last_week" } },
+    { "id": "g-parking-me", "q": "Hoeveel heb ik aan parking betaald?", "expect": { "kind": "spending", "paid_by": "me", "category": "parking" } },
+    { "id": "g-biggest-ever", "q": "what's the biggest expense we ever had", "expect": { "kind": "find", "sort": "largest", "count": 1 } },
+    { "id": "g-top5-flat", "q": "Top 5 duurste uitgaven van de flat", "expect": { "kind": "find", "group": "flat", "sort": "largest", "count": 5 } },
+    { "id": "g-last-groceries", "q": "Who did the groceries last time?", "expect": { "kind": "find", "category": "groceries", "sort": "newest" }, "loose": ["count"] },
+    { "id": "g-concert", "q": "wanneer was dat concert ook weer", "expect": { "kind": "find", "text": "concert", "sort": "newest" }, "loose": ["count"] },
+    { "id": "g-list-drinks", "q": "list the drinks from Lisbon", "expect": { "kind": "find", "group": "lisbon", "category": "drinks", "sort": "newest" }, "loose": ["count"] },
+    { "id": "g-tuesday", "q": "what did Chloé pay for on Tuesday?", "expect": { "kind": "find", "paid_by": "chloe", "period": "weekday", "weekday": 2, "sort": "newest" }, "loose": ["count"] },
+    { "id": "g-follow-who", "q": "and what did Bram pay?", "previous": { "kind": "spending", "group": "lisbon", "paid_by": "me" }, "expect": { "kind": "spending", "group": "lisbon", "paid_by": "bram" } },
+    { "id": "g-follow-month-nl", "q": "en in oktober?", "previous": { "kind": "spending", "category": "fuel", "share_of": "me", "period": "last_month" }, "expect": { "kind": "spending", "category": "fuel", "share_of": "me", "period": "month", "month": 10 } },
+    { "id": "g-add-nl", "q": "zet er 18 euro parking bij, betaald door Bram", "expect": { "kind": "add" } },
+    { "id": "g-settle", "q": "mark my debt to Bram as paid", "expect": { "kind": "other" } },
+    { "id": "g-other-pair", "q": "Moet Chloé nog iets aan Bram betalen?", "expect": { "kind": "other" } }
+  ]
+}

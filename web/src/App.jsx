@@ -18,6 +18,7 @@ const CategoriesPage        = lazy(() => import('./pages/CategoriesPage'))
 const AdminsPage            = lazy(() => import('./pages/AdminsPage'))
 const TripCategoriesPage    = lazy(() => import('./pages/TripCategoriesPage'))
 const AdminPage             = lazy(() => import('./pages/AdminPage'))
+const AskPage               = lazy(() => import('./pages/AskPage'))
 const PrivacyPage           = lazy(() => import('./pages/PrivacyPage'))
 const ProfilePage           = lazy(() => import('./pages/ProfilePage'))
 const ActivityPage          = lazy(() => import('./pages/ActivityPage'))
@@ -106,6 +107,7 @@ export default function App() {
               <Route path="/friends" element={<FriendsPage />} />
               <Route element={<AdminRoute />}>
                 <Route path="/admin" element={<AdminPage />} />
+                <Route path="/admin/ask" element={<AskPage />} />
                 <Route path="/admin/currencies" element={<CurrenciesPage />} />
                 <Route path="/admin/categories" element={<CategoriesPage />} />
                 <Route path="/admin/admins" element={<AdminsPage />} />
