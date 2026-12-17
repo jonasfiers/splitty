@@ -1,5 +1,5 @@
 // The home language model (2026-12-10): Ollama behind the private proxy, at
-// LLM_URL. One caller today (sentenceExpense via routes/admin.js); the eval
+// LLM_URL. Callers: sentenceExpense and expenseChat, both via routes/admin.js; the eval
 // runner (scripts/llm-eval/run.js) uses it too. Over https with a public
 // wildcard certificate, so Node's own CA list verifies it.
 //
