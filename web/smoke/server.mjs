@@ -56,8 +56,8 @@ FOLLOW_ENDED.cover = FOLLOW_ENDED.photos[1]
 // something it refuses (a blob: image, say) fails here too. Keep in step.
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
 
-// Signed in as an admin or not (setAdmin): admins get Ask Splitty.
-const state = { admin: false }
+// Ask Splitty on or off (setAsk): /admin/me says so for everyone; this user is no admin.
+const state = { ask: false }
 
 // What the home model's answer becomes (api/sentenceExpense.js): Robin paid
 // 18.50 for a taxi, shared by both; a category it could not place.
@@ -86,13 +86,13 @@ const askAnswer = body => {
 
 // POST path → body (other writes answer { success: true }).
 const POSTS = [
-  [/^\/admin\/ask$/, (m, body) => askAnswer(body)],
+  [/^\/ask$/, (m, body) => askAnswer(body)],
   [/^\/expenses$/, () => ({ success: true, id: 'e1' })],
 ]
 
 // GET path → body. Anything else answers {} (logged, so a test can show it).
 const ROUTES = [
-  [/^\/admin\/me$/, () => ({ isAdmin: state.admin, askSplitty: state.admin })],
+  [/^\/admin\/me$/, () => ({ isAdmin: false, askSplitty: state.ask })],
   [/^\/groups$/, () => ({ groups: [group] })],
   [/^\/groups\/g1$/, () => ({ group, members })],
   [/^\/groups\/g1\/members$/, () => ({ members })],
@@ -179,7 +179,7 @@ export function startServer({ root, port = 5190 }) {
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({
     url: `http://localhost:${port}`,
     setRoot: d => { dir = path.resolve(d) },
-    setAdmin: on => { state.admin = on },
+    setAsk: on => { state.ask = on },
     unknown, posts, uploads,
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r) }),
   })))

@@ -1,4 +1,4 @@
-// An expense typed in the chat, through the API: POST /admin/ask against a
+// An expense typed in the chat, through the API: POST /ask against a
 // made-up Ollama (fakeOllama.js) that calls every question an expense to add.
 // The model call is exactly the one that shares Home Assistant's loaded model
 // (name, keep_alive, no num_ctx); its failures become 503/504/429/422; and
@@ -10,7 +10,7 @@ const { startFakeOllama } = require('./fakeOllama');
 
 const { SCHEMA } = require('../expenseChat');
 const ADD = Object.fromEntries(SCHEMA.required.map(k => [k, k === 'a_kind' ? 'add' : null]));
-const say = (user, { sentence, ...rest }) => user.api.post('/admin/ask', { question: sentence, ...rest });
+const say = (user, { sentence, ...rest }) => user.api.post('/ask', { question: sentence, ...rest });
 const NONE = { description: null, amount: null, currency: null, payer: null, participants: null, split: null, parts: null, category: null, date: null };
 const makeAdmin = u => run('MATCH (u:User {id: $id}) SET u.role = "admin"', { id: u.id });
 
@@ -24,7 +24,6 @@ before(async () => {
     chloe = await createUser('Chloé');
     outsider = await createUser('Olga');
     await makeAdmin(anna);
-    await makeAdmin(outsider);
     groupId = await createGroup([anna, bram, chloe]);
     // Production's currencies are codes only: no symbol or name to lean on.
     await run('MATCH (c:Currency) REMOVE c.symbol, c.label');
@@ -42,13 +41,16 @@ test('off without LLM_URL: /admin/me says so and the endpoint is not there', asy
     assert.equal(fake.requests.length, 0);
 });
 
-test('on with LLM_URL, for admins only', async () => {
+test('on with LLM_URL, for everyone, not only admins', async () => {
     await restartApi({ LLM_URL: fake.url, LLM_TIMEOUT_MS: '1500' });
     assert.deepEqual((await anna.api.get('/admin/me')).body, { isAdmin: true, askSplitty: true });
-    assert.deepEqual((await bram.api.get('/admin/me')).body, { isAdmin: false, askSplitty: false });
-    const res = await say(bram, { groupId, sentence: 'I paid 10 for lunch' });
-    assert.equal(res.status, 403);
-    assert.equal(fake.requests.length, 0);
+    assert.deepEqual((await bram.api.get('/admin/me')).body, { isAdmin: false, askSplitty: true });
+    fake.reply = { answer: { ...NONE, description: 'Lunch', amount: 10, payer: 'me', participants: ['me', 'anna'], split: 'equal' } };
+    const res = await say(bram, { groupId, sentence: 'I paid 10 for lunch with Anna' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.kind, 'add');
+    assert.equal(res.body.prefill.paidByUserId, bram.id);
+    fake.requests.length = 0;
 });
 
 test('the sentence 3 to 300 characters; only one\'s own groups; without a group it is asked', async () => {
@@ -59,23 +61,22 @@ test('the sentence 3 to 300 characters; only one\'s own groups; without a group 
     const other = await say(outsider, { groupId, sentence: 'I paid 10 for lunch' });
     assert.deepEqual([other.body.kind, other.body.options], ['ask', []], 'another\'s group is ignored, and no group of one\'s own');
     assert.equal(fake.requests.length, 1, 'the sentence is not read without a group');
-    const picked = await outsider.api.post('/admin/ask', { previous: { kind: 'add', sentence: 'I paid 10 for lunch' }, pick: { field: 'group', id: groupId } });
+    const picked = await outsider.api.post('/ask', { previous: { kind: 'add', sentence: 'I paid 10 for lunch' }, pick: { field: 'group', id: groupId } });
     assert.equal(picked.status, 400);
-    const forged = await outsider.api.post('/admin/ask', { previous: { kind: 'add', sentence: 'I paid 10 for lunch', group: { id: groupId } }, pick: { field: 'group', id: groupId } });
+    const forged = await outsider.api.post('/ask', { previous: { kind: 'add', sentence: 'I paid 10 for lunch', group: { id: groupId } }, pick: { field: 'group', id: groupId } });
     assert.equal(forged.status, 400);
     assert.equal(fake.requests.length, 1);
 });
 
 test('the group: asked when unclear, then read after picking; named in the sentence it wins', async () => {
     const eve = await createUser('Eve');
-    await makeAdmin(eve);
     const flat = await createGroup([eve, bram], { title: 'Flat' });
     const tokyo = await createGroup([eve, bram, chloe], { title: 'Tokyo', currencyIso: 'JPY' });
     fake.reply = { answer: { ...NONE, amount: 900, description: 'Ramen' } };
     const r = await say(eve, { sentence: 'Ramen 900 with Bram' });
     assert.equal(r.body.kind, 'ask');
     assert.deepEqual(r.body.options.map(o => o.id).sort(), [flat, tokyo].sort());
-    const picked = await eve.api.post('/admin/ask', { previous: r.body.query, pick: { field: 'group', id: tokyo } });
+    const picked = await eve.api.post('/ask', { previous: r.body.query, pick: { field: 'group', id: tokyo } });
     assert.equal(picked.body.kind, 'add', JSON.stringify(picked.body));
     assert.deepEqual([picked.body.group.name, picked.body.prefill.currencyIso, picked.body.prefill.amount], ['Tokyo', 'JPY', 900]);
     assert.equal((await say(eve, { sentence: 'Ramen 900 with Chloé' })).body.group.id, tokyo, 'the only group she is in');
@@ -156,7 +157,6 @@ test('the model down is 503, too slow 504, and one at a time (429 busy)', async 
 
     // Another admin at the same moment: the second is refused, not queued.
     fake.reply = { answer: { ...NONE, amount: 5 }, delayMs: 600 };
-    await makeAdmin(bram);
     const [a, b] = await Promise.all([
         say(anna, { groupId, sentence: 'Lunch 5 euro' }),
         new Promise(r => setTimeout(r, 150)).then(() => say(bram, { groupId, sentence: 'Lunch 5 euro' })),
@@ -171,7 +171,6 @@ test('the model down is 503, too slow 504, and one at a time (429 busy)', async 
 
 test('15 a minute per admin', async () => {
     fake.reply = { answer: { ...NONE, amount: 5 } };
-    await makeAdmin(chloe);
     for (let i = 0; i < 15; i++) assert.equal((await say(chloe, { groupId, sentence: 'Lunch 5 euro' })).status, 200, `call ${i + 1}`);
     const over = await say(chloe, { groupId, sentence: 'Lunch 5 euro' });
     assert.equal(over.status, 429);
@@ -202,7 +201,6 @@ test('the model unreachable (nothing listening) is 503 too', async () => {
 test('currencies by symbol or name, though the database holds only codes; only when said', async () => {
     await restartApi({ LLM_URL: fake.url, LLM_TIMEOUT_MS: '1500' });
     const dana = await createUser('Dana');
-    await makeAdmin(dana);
     const g = await createGroup([dana, bram]);
     fake.requests.length = 0;
     fake.reply = { answer: { ...NONE, amount: 18.5, currency: '€' } };
@@ -232,7 +230,6 @@ test('currencies by symbol or name, though the database holds only codes; only w
 
 test('today: the device\'s date when within a day of the server\'s', async () => {
     const dana = await createUser('Dina');
-    await makeAdmin(dana);
     const g = await createGroup([dana]);
     fake.reply = { answer: { ...NONE, amount: 9 } };
     const own = new Date().toISOString().slice(0, 10);

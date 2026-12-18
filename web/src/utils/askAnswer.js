@@ -1,6 +1,6 @@
 import { formatCurrency, formatDate } from './currency.js'
 
-// Puts an answer of POST /admin/ask ("Ask Splitty", 2026-12-17) into words:
+// Puts an answer of POST /ask ("Ask Splitty", 2026-12-17) into words:
 // { text, scope, rows }, or an expense to add. The API looks it up (api/expenseLookups.js); the home
 // model never sees or writes an amount.
 //

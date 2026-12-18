@@ -169,11 +169,11 @@ try {
   expect(pdfPreview?.h > pdfPreview?.w && pdfPreview.dark > 50, `a picked PDF shows its first page (${JSON.stringify(pdfPreview)})`)
   takeErrors()
 
-  console.log('Ask Splitty (admins)')
-  server.setAdmin(true)
+  console.log('Ask Splitty (every user, not only admins)')
+  server.setAsk(true)
   await navigate(`${server.url}/groups`); await settle()
-  expect(await evaluate(`!!document.querySelector('a.sentence-entry[href="/admin/ask"]')`), 'Home links to it')
-  await navigate(`${server.url}/admin/ask`); await settle()
+  expect(await evaluate(`!!document.querySelector('a.sentence-entry[href="/ask"]')`), 'Home links to it')
+  await navigate(`${server.url}/ask`); await settle()
   const askIt = async q => {
     await evaluate(`(() => {
       const t = document.querySelector('.ask-form input')
@@ -234,16 +234,16 @@ try {
   const saveIt = `document.querySelector('[form="expense-form"], #expense-form [type=submit]')?.click()`
   await evaluate(saveIt); await settle()
   expect(/select a category/.test(await evaluate(`document.querySelector('#expense-form .error')?.textContent`) ?? ''), 'and saving still needs what is missing')
-  await navigate(`${server.url}/admin/ask`); await settle()
+  await navigate(`${server.url}/ask`); await settle()
   await askIt('Robin paid 18,50 for the hotel')
   await evaluate(`document.querySelector('.ask-save').click()`); await settle()
   await evaluate(saveIt); await settle()
   const back = await evaluate(`({ path: location.pathname, link: document.querySelector('.ask-added a')?.getAttribute('href'), save: !!document.querySelector('.ask-save') })`)
-  expect(server.posts.includes('POST /expenses') && back.path === '/admin/ask' && back.link === '/groups/g1/expenses/e1' && !back.save, `saved, it is back in the chat as added, not to be saved twice (${JSON.stringify(back)})`)
+  expect(server.posts.includes('POST /expenses') && back.path === '/ask' && back.link === '/groups/g1/expenses/e1' && !back.save, `saved, it is back in the chat as added, not to be saved twice (${JSON.stringify(back)})`)
   expect(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), 'no sideways scrolling')
   const askErrors = takeErrors()
   expect(askErrors.length === 0, `no errors${askErrors.length ? ` — ${askErrors.join(' | ')}` : ''}`)
-  server.setAdmin(false)
+  server.setAsk(false)
 
   console.log('Files on a trip item and the trip documents')
   await navigate(`${server.url}/trips/t1/items/i1`); await settle()

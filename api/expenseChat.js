@@ -1,6 +1,6 @@
-// Questions about expenses (2026-12-17, admins only): the prompt for the home
+// Questions about expenses (2026-12-17; everyone since 2026-12-18): the prompt for the home
 // model and the mapping of its answer onto one lookup. Pure functions, no
-// Neo4j, no network (routes/admin.js loads the context and runs the lookup in
+// Neo4j, no network (routes/ask.js loads the context and runs the lookup in
 // expenseLookups.js; llmService.js asks the model).
 //
 // The model only says WHAT is asked ("spending, food, last month"), in the

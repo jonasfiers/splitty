@@ -1,6 +1,6 @@
-# Ask Splitty (admins, 2026-12-17)
+# Ask Splitty (2026-12-17; every signed-in user since 2026-12-18)
 
-A chat page (`/admin/ask`, linked from Home, Admin and a blank new expense) that answers questions about the user's own
+A chat page (`/ask`, linked from Home, Admin and a blank new expense; `/admin/ask` redirects there) that answers questions about the user's own
 balances, spending and expenses, and drafts an expense typed as a sentence, in English or Dutch. Trips are left out.
 Deliberately controlled (Jonas, 2026-12-17, after weighing a freer version where the model writes the answers).
 
@@ -9,9 +9,9 @@ Deliberately controlled (Jonas, 2026-12-17, after weighing a freer version where
   names and words. Splitty matches the names, works out the dates, looks it up and words the answer. No amount, expense
   description, id or email goes to the model, so it can't get an amount wrong or be steered by a description.
   Group, people and category names do go in.
-- `POST /admin/ask` `{ question, today, previous? }` or `{ previous, pick: { field, id } }` (an option of a "which one?": no
-  model call, except for an expense's group). Admins only, only while `LLM_URL` is set (`GET /admin/me` → `askSplitty`). 15 questions a minute per
-  admin; one model call at a time across Splitty. Errors: 503 model unreachable, 504 too slow, 429 busy or limit, 422 no usable answer.
+- `POST /ask` (`api/routes/ask.js`) `{ question, today, previous? }` or `{ previous, pick: { field, id } }` (an option of a "which one?": no
+  model call, except for an expense's group). Every signed-in user (admins only until 2026-12-18), only while `LLM_URL` is set (`GET /admin/me` → `askSplitty`, for
+  everyone). 15 questions a minute per user; one model call at a time across Splitty. Errors: 503 model unreachable, 504 too slow, 429 busy or limit, 422 no usable answer.
 - `api/expenseChat.js` (pure): prompt, schema, mapping. Every field is **required and nullable**, and named `a_kind`,
   `b_group`, …: Ollama writes fields alphabetically, and optional ones got skipped (46% → 98% right on the eval set).
   Months and "last 30 days" are read from the question in code, as are weekdays. An unclear name is asked about, never picked.

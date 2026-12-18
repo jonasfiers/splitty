@@ -105,14 +105,15 @@ export default function App() {
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/insights" element={<InsightsPage />} />
               <Route path="/friends" element={<FriendsPage />} />
+              <Route path="/ask" element={<AskPage />} />
               <Route element={<AdminRoute />}>
                 <Route path="/admin" element={<AdminPage />} />
-                <Route path="/admin/ask" element={<AskPage />} />
                 <Route path="/admin/currencies" element={<CurrenciesPage />} />
                 <Route path="/admin/categories" element={<CategoriesPage />} />
                 <Route path="/admin/admins" element={<AdminsPage />} />
                 <Route path="/admin/trip-categories" element={<TripCategoriesPage />} />
               </Route>
+              <Route path="/admin/ask" element={<Navigate to="/ask" replace />} />
               <Route path="/currencies" element={<Navigate to="/admin/currencies" replace />} />
               <Route path="/categories" element={<Navigate to="/admin/categories" replace />} />
               <Route path="/profile" element={<ProfilePage />} />

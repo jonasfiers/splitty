@@ -1,4 +1,4 @@
-// Ask Splitty through the API (2026-12-17): POST /admin/ask against a made-up
+// Ask Splitty through the API (2026-12-17): POST /ask against a made-up
 // Ollama (fakeOllama.js). The amounts are Splitty's own and agree with the
 // rest of the app; another user's groups never show up, whatever is asked or
 // sent; and no amount, description or id reaches the model or the log.
@@ -9,15 +9,13 @@ const { startFakeOllama } = require('./fakeOllama');
 const { SCHEMA } = require('../expenseChat');
 
 const wire = fields => Object.fromEntries(SCHEMA.required.map(key => [key, fields[key.slice(2)] ?? null]));
-const makeAdmin = u => run('MATCH (u:User {id: $id}) SET u.role = "admin"', { id: u.id });
 let fake, anna, bram, chloe, olga, flat, lisbon, yenTrip, secretGroup;
-const ask = (user, question, answer, extra = {}) => { fake.reply = { answer: wire(answer) }; return user.api.post('/admin/ask', { question, ...extra }); };
+const ask = (user, question, answer, extra = {}) => { fake.reply = { answer: wire(answer) }; return user.api.post('/ask', { question, ...extra }); };
 
 before(async () => {
     fake = await startFakeOllama();
     await setup();
     [anna, bram, chloe, olga] = [await createUser('Anna'), await createUser('Bram'), await createUser('Chloé'), await createUser('Olga')];
-    await makeAdmin(anna); await makeAdmin(olga);
     flat = await createGroup([anna, bram], { title: 'Flat' });
     lisbon = await createGroup([anna, bram, chloe], { title: 'Lisbon' });
     yenTrip = await createGroup([anna, bram], { title: 'Tokyo', currencyIso: 'JPY' });
@@ -32,11 +30,10 @@ before(async () => {
 });
 after(async () => { await stopApi(); await fake?.close(); });
 
-test('off without LLM_URL, admins only with it', async () => {
+test('off without LLM_URL, on for every signed-in user with it (none of them is an admin)', async () => {
     assert.equal((await ask(anna, 'what do I owe', { kind: 'balance' })).status, 404);
     await restartApi({ LLM_URL: fake.url, LLM_TIMEOUT_MS: '1500' });
-    assert.equal((await ask(bram, 'what do I owe', { kind: 'balance' })).status, 403);
-    assert.equal((await anna.api.post('/admin/ask', { question: 'x' })).status, 400);
+    assert.equal((await anna.api.post('/ask', { question: 'x' })).status, 400);
     assert.equal(fake.requests.length, 0);
 });
 
@@ -88,7 +85,7 @@ test('another user\'s group: not by name, not by id, not by a word in it', async
     assert.ok(!JSON.stringify(sent.body).includes('secret'));
     assert.ok(!fake.requests.at(-1).body.messages[1].content.includes('secret'));
     const n = fake.requests.length;
-    const picked = await anna.api.post('/admin/ask', { previous: { kind: 'spending' }, pick: { field: 'group', id: secretGroup } });
+    const picked = await anna.api.post('/ask', { previous: { kind: 'spending' }, pick: { field: 'group', id: secretGroup } });
     assert.equal(picked.status, 400);
     assert.equal(fake.requests.length, n);
 });
@@ -102,7 +99,7 @@ test('a "which one?" answered by picking: no second model call', async () => {
     assert.equal(r.body.kind, 'ask');
     assert.deepEqual(r.body.options.map(o => o.id).sort(), [bram.id, second.id].sort());
     const n = fake.requests.length;
-    const picked = await anna.api.post('/admin/ask', { previous: r.body.query, pick: { field: 'person', id: second.id } });
+    const picked = await anna.api.post('/ask', { previous: r.body.query, pick: { field: 'person', id: second.id } });
     assert.equal(picked.status, 200, JSON.stringify(picked.body));
     assert.deepEqual(picked.body.people, [{ id: second.id, name: 'Bram', groups: [] }]);
     assert.equal(fake.requests.length, n);
@@ -111,9 +108,9 @@ test('a "which one?" answered by picking: no second model call', async () => {
 test('the rest is only named; garbage and a model that is down too', async () => {
     assert.deepEqual((await ask(anna, 'delete everything', { kind: 'other' })).body, { kind: 'other' });
     fake.reply = { content: 'Sure!' };
-    assert.equal((await olga.api.post('/admin/ask', { question: 'what now' })).status, 422);
+    assert.equal((await olga.api.post('/ask', { question: 'what now' })).status, 422);
     fake.reply = { status: 502 };
-    const down = await olga.api.post('/admin/ask', { question: 'what now' });
+    const down = await olga.api.post('/ask', { question: 'what now' });
     assert.equal(down.status, 503);
     assert.match(down.body.message, /isn't available/);
 });
@@ -132,7 +129,6 @@ test('the prompt holds names only, the log neither the question nor the answer',
 
 test('15 questions a minute', async () => {
     const dana = await createUser('Dana');
-    await makeAdmin(dana);
     for (let i = 0; i < 15; i++) assert.equal((await ask(dana, 'who owes me', { kind: 'balance' })).status, 200, `call ${i + 1}`);
     assert.equal((await ask(dana, 'who owes me', { kind: 'balance' })).status, 429);
 });

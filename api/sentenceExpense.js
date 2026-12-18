@@ -1,6 +1,6 @@
-// Expense from a sentence (2026-12-10, admins only): the prompt for the home
+// Expense from a sentence (2026-12-10; everyone since 2026-12-18): the prompt for the home
 // model and the mapping of its answer onto the expense form. Pure functions,
-// no Neo4j, no network (routes/admin.js loads the group, llmService.js asks
+// no Neo4j, no network (routes/ask.js loads the group, llmService.js asks
 // the model).
 //
 // The model only extracts what the sentence says (names as written, amounts

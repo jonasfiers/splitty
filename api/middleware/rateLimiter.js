@@ -23,9 +23,8 @@ const apiLimiter = rateLimit({
     legacyHeaders: false,
 });
 
-// The home model (routes/admin.js): each call keeps it busy for seconds, and
-// Home Assistant's voice assistant shares it. Counted per user (admins,
-// signed in), after the admin check.
+// The home model (routes/ask.js): each call keeps it busy for seconds, and
+// Home Assistant's voice assistant shares it. Counted per user (signed in).
 const askLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 15,

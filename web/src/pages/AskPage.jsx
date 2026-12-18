@@ -4,13 +4,14 @@ import client from '../api/client'
 import PageHeader from '../components/PageHeader/PageHeader.jsx'
 import { List, ListRow } from '../components/List/List.jsx'
 import Icon from '../components/Icon/Icon.jsx'
+import Loading from '../components/Loading.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { formatCurrency } from '../utils/currency.js'
 import { answerInWords } from '../utils/askAnswer.js'
 import { keepTurns, keptTurns } from '../utils/askChat.js'
 import { localToday } from '../utils/time.js'
 
-// Ask Splitty (2026-12-17, admins only): questions about the user's own
+// Ask Splitty (2026-12-17; every signed-in user since 2026-12-18): questions about the user's own
 // balances and expenses, and adding one by typing it. The home model only
 // works out what is asked or said; Splitty looks it up and
 // utils/askAnswer.js puts it into words. An expense opens in the normal form
@@ -24,7 +25,7 @@ const CAN_DO = 'I can tell you who owes whom, how much was spent, find expenses,
 const OTHER = `I can't help with that. ${CAN_DO}`
 
 export default function AskPage() {
-  const { currentUser, askSplitty } = useAuth()
+  const { currentUser, askSplitty, isAdmin } = useAuth()
   const [turns, setTurns] = useState(() => keptTurns(currentUser?.id))
   const [question, setQuestion] = useState('')
   const group = useLocation().state?.group
@@ -36,7 +37,9 @@ export default function AskPage() {
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => { if (turns.length) end.current?.scrollIntoView({ block: 'end' }) }, [turns])
 
-  if (!askSplitty) return <Navigate to="/admin" replace />
+  // isAdmin is null until /admin/me has answered, and that answer also says whether Ask Splitty is on.
+  if (isAdmin === null) return <Loading />
+  if (!askSplitty) return <Navigate to="/groups" replace />
 
   const send = async (label, body) => {
     if (busy) return
@@ -47,7 +50,7 @@ export default function AskPage() {
     pending.current = abort
     const finish = result => setTurns(t => [...t.slice(0, -1), { id, question: label, ...result }])
     try {
-      const { data } = await client.post('/admin/ask', { ...body, groupId: group?.id, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
+      const { data } = await client.post('/ask', { ...body, groupId: group?.id, today: localToday() }, { timeout: CLIENT_TIMEOUT_MS, signal: abort.signal })
       finish({ answer: data })
     } catch (err) {
       if (err?.code === 'ERR_CANCELED') return
@@ -70,7 +73,7 @@ export default function AskPage() {
   return (
     <div className="ask">
       <PageHeader
-        crumbs={[{ to: '/admin', label: 'Admin' }]} title="Ask Splitty" name="Ask Splitty"
+        crumbs={[{ to: '/groups', label: 'Home' }]} title="Ask Splitty" name="Ask Splitty"
         actions={turns.length ? [{ label: 'Clear', onClick: () => { pending.current?.abort(); setTurns([]) } }] : []}
       />
       <div className="ask-turns" role="log" aria-live="polite" aria-busy={busy}>

@@ -266,7 +266,7 @@ export default function ExpenseFormPage() {
         return
       }
 
-      if (asked && !isEdit) { leaveTo(navigate, '/admin/ask'); return }
+      if (asked && !isEdit) { leaveTo(navigate, '/ask'); return }
 
       // Saved: out of the form, back where it was opened from (the expense
       // for an edit, the group for a new one), so Back does not reopen it.
@@ -281,7 +281,7 @@ export default function ExpenseFormPage() {
 
   const backPath = tripItem && !isEdit
     ? `/trips/${tripItem.tripId}/items/${tripItem.id}`
-    : asked && !isEdit ? '/admin/ask'
+    : asked && !isEdit ? '/ask'
     : isEdit && groupId ? `/groups/${groupId}/expenses/${id}`
     : groupId ? `/groups/${groupId}` : '/groups'
 
@@ -306,7 +306,7 @@ export default function ExpenseFormPage() {
         <form id="expense-form" onSubmit={handleSubmit}>
           {error && <p className="error">{error}</p>}
           {askSplitty && !isEdit && groupId && !tripItem && !asked && !form.description && !Number(form.amount) && (
-            <Link to="/admin/ask" state={{ group: { id: groupId, name: groups.find(g => g.id === groupId)?.title } }} className="sentence-entry">
+            <Link to="/ask" state={{ group: { id: groupId, name: groups.find(g => g.id === groupId)?.title } }} className="sentence-entry">
               <Icon name="sparkles" />
               <span>Type it in the chat</span>
             </Link>

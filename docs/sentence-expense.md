@@ -1,4 +1,4 @@
-# Expense from a sentence (admins, 2026-12-10)
+# Expense from a sentence (2026-12-10; everyone since 2026-12-18, inside Ask Splitty)
 
 Reading one sentence ("Bram paid 18,50 for the taxi, split with me") into the expense form. Since 2026-12-17 part of the
 chat, `ask-splitty.md` (page, endpoint, limits, errors, log); it was a pop-up on the form before. This page is about
