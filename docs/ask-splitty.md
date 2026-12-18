@@ -22,6 +22,8 @@ Deliberately controlled (Jonas, 2026-12-17, after weighing a freer version where
 - `api/expenseLookups.js`: `balance`, `spending`, `find`. Each takes the user's id and only reads that user's groups, so they
   can later be tools for a model or an MCP server. Currencies are never added up or compared. Balances use
   `api/settlePlan.js`, a copy of the web app's (a web test compares them).
+- While it works, the logo cat (`CatAvatar` state `thinking`) glances around; when the model or Splitty can't be reached (503 or
+  no answer) it naps (`napping`): "Splitty’s cat is napping. Try again later." (Jonas, 2026-12-18; the only cat moment).
 - `web/src/utils/askAnswer.js` words the answer, and always shows what was looked up, so a misread question is visible.
 - A follow-up sends the last query back as `previous`; the server keeps nothing. The conversation lives in the app's memory.
 - Log: `[ask] user=<id> ms=<n> outcome=…`. Never the question or the answer.

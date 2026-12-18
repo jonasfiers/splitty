@@ -5,6 +5,7 @@ import PageHeader from '../components/PageHeader/PageHeader.jsx'
 import { List, ListRow } from '../components/List/List.jsx'
 import Icon from '../components/Icon/Icon.jsx'
 import Loading from '../components/Loading.jsx'
+import CatAvatar from '../components/CatAvatar/CatAvatar.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { formatCurrency } from '../utils/currency.js'
 import { answerInWords } from '../utils/askAnswer.js'
@@ -23,6 +24,7 @@ const CLIENT_TIMEOUT_MS = 45000 // an expense takes two model calls
 const EXAMPLES = ['I paid 42 for dinner yesterday', 'Who owes me money?', 'How much did we spend last month?']
 const CAN_DO = 'I can tell you who owes whom, how much was spent, find expenses, and add one if you type who paid what.'
 const OTHER = `I can't help with that. ${CAN_DO}`
+const NAPPING = 'Splitty’s cat is napping. Try again later.'
 
 export default function AskPage() {
   const { currentUser, askSplitty, isAdmin } = useAuth()
@@ -55,7 +57,9 @@ export default function AskPage() {
     } catch (err) {
       if (err?.code === 'ERR_CANCELED') return
       const data = err?.response?.data
-      finish({ problem: data?.message || data?.error || 'I can\'t be reached right now. Try again later.' })
+      // The model unreachable (503), or Splitty itself: the cat is napping.
+      if (!err?.response || err.response.status === 503) finish({ problem: NAPPING, napping: true })
+      else finish({ problem: data?.message || data?.error || 'Something went wrong. Try again.' })
     } finally {
       setBusy(false)
     }
@@ -88,9 +92,14 @@ export default function AskPage() {
         {turns.map((t, i) => (
           <div key={t.id} className="ask-turn">
             <p className="ask-question">{t.question}</p>
-            {t.problem ? <p className="ask-answer ask-problem">{t.problem}</p>
+            {t.problem ? (
+              <div className={`ask-answer ask-problem${t.napping ? ' ask-cat' : ''}`}>
+                {t.napping && <CatAvatar state="napping" />}
+                <p>{t.problem}</p>
+              </div>
+            )
               : t.answer ? <Answer turn={t} meId={currentUser?.id} onPick={i === turns.length - 1 && !busy ? pick : null} />
-              : <p className="ask-answer ask-waiting">One moment…</p>}
+              : <div className="ask-answer ask-waiting ask-cat"><CatAvatar state="thinking" /><p>One moment…</p></div>}
           </div>
         ))}
         <div ref={end} className="ask-end" />

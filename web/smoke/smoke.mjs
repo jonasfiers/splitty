@@ -192,6 +192,9 @@ try {
   await evaluate(`document.querySelector('.ask-option').click()`); await settle()
   expect(/Robin owes you €12\.50/.test(await lastAnswer()), `picking one answers it (${JSON.stringify(await lastAnswer())})`)
   await screenshot('ask')
+  await askIt('are you napping')
+  expect(/cat is napping/.test(await lastAnswer()) && await evaluate(`!!document.querySelectorAll('.ask-answer')[document.querySelectorAll('.ask-answer').length - 1].querySelector('.cat-avatar--napping')`),
+    `the model unreachable: the cat naps (${JSON.stringify(await lastAnswer())})`)
 
   // An expense typed in the chat: opened from a group's form, drafted,
   // checked in the form, saved, and back in the chat as added.

@@ -1,5 +1,6 @@
 import './CatAvatar.css'
 
+// state: null (idle), 'success' / 'fail' (login), 'thinking' / 'napping' (Ask Splitty, 2026-12-18).
 export default function CatAvatar({ className = '', state = null }) {
   const cls = ['cat-avatar', state && `cat-avatar--${state}`, className].filter(Boolean).join(' ')
 
@@ -30,6 +31,12 @@ export default function CatAvatar({ className = '', state = null }) {
         <line x1="29" y1="32" x2="40" y2="30" stroke="#2C1A0E" strokeWidth="0.7" opacity="0.4"/>
         <line x1="29" y1="33" x2="40" y2="33" stroke="#2C1A0E" strokeWidth="0.7" opacity="0.4"/>
       </g>
+      {state === 'napping' && (
+        <g className="cat-zzz" aria-hidden="true" fill="#8A7A66" fontFamily="inherit" fontWeight="700">
+          <text x="37" y="13" fontSize="11">z</text>
+          <text x="45" y="5" fontSize="8">z</text>
+        </g>
+      )}
     </svg>
   )
 }

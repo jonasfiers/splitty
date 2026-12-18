@@ -74,6 +74,8 @@ const SENTENCE_RESULT = {
 
 // Ask Splitty: an answer of each kind (api/routes/admin.js POST /ask).
 const askAnswer = body => {
+  // The home model unreachable: a handler may answer { httpStatus, body }.
+  if (/napping/.test(body.question)) return { httpStatus: 503, body: { error: 'unavailable', message: 'The assistant isn\'t available right now. Try again later.' } }
   if (/paid.*hotel/.test(body.question)) return { ...SENTENCE_RESULT, category: 'Stay', prefill: { ...SENTENCE_RESULT.prefill, description: 'Hotel', categoryId: 'c1' }, flags: [] }
   if (/paid/.test(body.question)) return SENTENCE_RESULT
   if (body.pick) return { kind: 'balance', query: { kind: 'balance', person: { id: 'u2', name: 'Robin' } }, people: [{ id: 'u2', name: 'Robin', groups: [{ id: 'g1', title: 'Flatmates', iso: 'EUR', net: 1250 }] }] }
@@ -161,7 +163,7 @@ export function startServer({ root, port = 5190 }) {
           if (/multipart/.test(req.headers['content-type'] || '')) uploads.push({ path: api, body: Buffer.concat(chunks) })
           for (const [re, fn] of POSTS) {
             const m = api.match(re)
-            if (m) { let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString()) } catch { /* not JSON */ } return json(fn(m, body)) }
+            if (m) { let body = {}; try { body = JSON.parse(Buffer.concat(chunks).toString()) } catch { /* not JSON */ } const out = fn(m, body); return out?.httpStatus ? json(out.body, out.httpStatus) : json(out) }
           }
           return json({ success: true })
         }

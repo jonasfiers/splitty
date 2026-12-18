@@ -108,3 +108,70 @@
   72%      { transform: translateX(2px); }
   88%      { transform: translateX(-1px); }
 }
+
+/* ── Ask Splitty thinking (2026-12-18): glancing eyes, head tilt, busy ear ── */
+.cat-avatar--thinking .cat-eye-group {
+  animation: cat-glance 2.4s ease-in-out infinite !important;
+}
+
+@keyframes cat-glance {
+  0%, 100% { transform: translateX(0); }
+  20%, 40% { transform: translateX(-1.6px); }
+  60%, 80% { transform: translateX(1.6px); }
+}
+
+.cat-avatar--thinking .cat-body {
+  animation: cat-tilt 2.4s ease-in-out infinite !important;
+}
+
+@keyframes cat-tilt {
+  0%, 100% { transform: rotate(0deg); }
+  30%      { transform: rotate(-6deg); }
+  70%      { transform: rotate(5deg); }
+}
+
+.cat-avatar--thinking .cat-ear-right {
+  animation: cat-ear-twitch 2.4s ease-in-out infinite !important;
+}
+
+/* ── Ask Splitty unreachable: asleep, breathing slowly, z's drifting up ── */
+.cat-avatar--napping .cat-eye-group {
+  animation: none !important;
+  transform: scaleY(0.07);
+}
+
+.cat-avatar--napping .cat-body {
+  animation: cat-breathe 3.6s ease-in-out infinite !important;
+}
+
+@keyframes cat-breathe {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.035); }
+}
+
+.cat-avatar--napping .cat-ear-right {
+  animation: none !important;
+}
+
+.cat-zzz text {
+  animation: cat-z 3.6s ease-in-out infinite;
+  opacity: 0;
+}
+
+.cat-zzz text:nth-child(2) {
+  animation-delay: 1.2s;
+}
+
+@keyframes cat-z {
+  0%   { opacity: 0; transform: translate(0, 2px); }
+  30%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(2px, -4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-avatar--thinking .cat-eye-group,
+  .cat-avatar--thinking .cat-body,
+  .cat-avatar--thinking .cat-ear-right,
+  .cat-avatar--napping .cat-body { animation: none !important; }
+  .cat-zzz text { animation: none; opacity: 1; }
+}
