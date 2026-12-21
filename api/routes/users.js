@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { userServiceNeo4j, tokenService } = require('../crudService');
 const emailService = require('../emailService');
 const accountDeletion = require('../accountDeletion');
+const { normEmail, isEmail } = require('../emailAddress');
 
 // (There is no POST /: accounts are created only through /auth/register.)
 
@@ -58,9 +59,9 @@ router.put('/:id', async (req, res) => {
         }
 
         let emailChangePending = false;
-        const newEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+        const newEmail = normEmail(email);
         if (newEmail && newEmail !== String(req.user.email || '').toLowerCase()) {
-            if (newEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+            if (!isEmail(newEmail)) {
                 return res.status(400).json({ error: 'Please enter a valid email address' });
             }
             const existing = await userServiceNeo4j.getUserByEmail(newEmail);

@@ -29,11 +29,7 @@ function deviceLabel(ua = '') {
     return [os, browser].filter(Boolean).join(' · ') || null;
 }
 
-// Email addresses are case-insensitive: stored and compared lowercase.
-const normEmail = e => (typeof e === 'string' ? e.trim().toLowerCase() : '');
-// Deliberately loose: one @, something on both sides, a dot in the domain.
-// The verification email is the real check.
-const isEmail = e => e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const { normEmail, isEmail } = require('../emailAddress');
 const MAX_NAME = 80;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;

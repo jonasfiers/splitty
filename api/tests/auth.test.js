@@ -137,6 +137,36 @@ test('changing the password needs the current one, and signs out the other devic
     assert.equal((await client(otherDevice).get('/groups')).status, 401, 'other devices are signed out');
 });
 
+// Addresses that mail libraries read differently (nodemailer GHSA-x4pp-6hmm-9gm8, GHSA-88gx-fmgj-xx9h, 2026-12-21):
+// a control or invisible character, a bare line break, or a second address. Refused, and nothing is mailed.
+const TRICK_ADDRESSES = [
+    'victim@example.com\u0000.attacker.net',
+    'victim@example.com\u0001.attacker.net',
+    'vic\u200btim@example.com',
+    'victim@example.com\r\n.attacker.net',
+    'victim@example.com\\@attacker.net',
+    '<a@attacker.net> <@example.com',
+    'Name <a@attacker.net><b@example.com>',
+];
+
+test('sign-up and email change refuse addresses mail libraries read differently, and send nothing', async () => {
+    const anon = client(null);
+    for (const email of TRICK_ADDRESSES) {
+        const res = await anon.post('/auth/register', { name: 'Mallory', email, password: PASSWORD });
+        assert.equal(res.status, 400, JSON.stringify(email));
+    }
+    const ann = await signUp('Ann');
+    const annId = (await ann.api.get('/dash/profile')).body.profile.id;
+    for (const email of TRICK_ADDRESSES) {
+        const res = await ann.api.put(`/users/${annId}`, { email });
+        assert.equal(res.status, 400, JSON.stringify(email));
+    }
+    assert.equal((await client(null).post('/auth/login', { email: ann.email, password: PASSWORD })).status, 200, 'the address is unchanged');
+    assert.equal(mailbox.all().filter(m => m.to.some(r => /attacker\.net/.test(r || ''))).length, 0, 'no mail to the attacker domain');
+    const fine = await client(null).post('/auth/register', { name: 'José', email: `josé-${Date.now()}@exämple.test`, password: PASSWORD });
+    assert.equal(fine.status, 201, 'letters from other scripts are still fine');
+});
+
 test('a new email address only counts once confirmed from that address, and can not take someone else\'s', async () => {
     const ann = await signUp('Ann');
     const bob = await signUp('Bob');

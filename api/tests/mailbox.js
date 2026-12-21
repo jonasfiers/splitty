@@ -52,6 +52,9 @@ function stop() {
     return new Promise(resolve => (server ? server.close(() => resolve()) : resolve()));
 }
 
+// Every mail caught so far (newest last).
+const all = () => messages.slice();
+
 // Mail sent to `address` so far (newest last).
 const to = address => messages.filter(m => m.to.includes(address.toLowerCase()));
 
@@ -73,4 +76,4 @@ const tokenIn = (mail, path) => {
     return m[1];
 };
 
-module.exports = { PORT, start, stop, to, waitFor, tokenIn };
+module.exports = { PORT, start, stop, all, to, waitFor, tokenIn };
