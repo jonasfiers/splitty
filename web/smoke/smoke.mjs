@@ -89,6 +89,11 @@ try {
     expect(errs.length === 0 && text > 20 && path === page, `${page}${path !== page ? ` (ended on ${path})` : ''}${text <= 20 ? ' — blank page' : ''}${errs.length ? ` — ${errs.join(' | ')}` : ''}`)
   }
 
+  console.log('A group\'s expenses by day')
+  await navigate(`${server.url}/groups/g1`); await settle()
+  const byDay = await evaluate(`[...document.querySelectorAll('.day-section')].map(s => [s.querySelector('.day-label').textContent, s.querySelectorAll('.list-row').length])`)
+  expect(byDay.length === 2 && byDay[0][0] === 'Yesterday' && byDay[0][1] === 2 && /^\w{3},? \d+ \w+/.test(byDay[1][0]) && byDay[1][1] === 1, `one heading per day (${JSON.stringify(byDay)})`)
+
   console.log('Receipts on an expense')
   await navigate(`${server.url}/groups/g1/expenses/e1`); await settle()
   await sleep(500)

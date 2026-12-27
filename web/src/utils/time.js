@@ -13,7 +13,6 @@ export function timeAgo(ts) {
 }
 
 // This device's date as YYYY-MM-DD, for "yesterday" and "last Friday".
-export const localToday = () => {
-  const d = new Date()
+export const localToday = (d = new Date()) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }

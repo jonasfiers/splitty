@@ -1202,8 +1202,13 @@ body {
   color: #fff;
   font-size: var(--fs-xs); font-weight: 700; line-height: 16px;
 }
-.expense-month { padding-top: 4px; }
 .group-total-link { color: inherit; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+
+/* One day of a list: Activity, a group's expenses (components/DaySection) */
+.day-section { margin-bottom: 16px; }
+.day-section > .list { margin-bottom: 0; }
+.day-label { margin: 0 0 6px; padding: 0; }
+.search-row + .day-section, .group-filters + .day-section { margin-top: 20px; }
 
 /* Lists: one card of rows (components/List/List.jsx) */
 .list {
@@ -1803,8 +1808,6 @@ svg.icon-country text { font-family: var(--font-body); }
 .act-aside .act-filters { margin-bottom: 0; }
 .act-filters .filter-chips { padding: 8px 0; margin-top: -8px; align-items: center; }
 .act-aside .act-filters .filter-chips { flex-wrap: wrap; }
-.act-day { margin-bottom: 16px; }
-.act-day-label { margin: 0 0 6px; padding: 0; }
 .card.act-day-card { padding: 0; overflow: hidden; margin-bottom: 0; }
 .act-row {
   display: flex;

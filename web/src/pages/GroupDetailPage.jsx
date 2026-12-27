@@ -33,16 +33,11 @@ import Icon from '../components/Icon/Icon.jsx'
 import { iconOr } from '../utils/icons.js'
 import { openKeyboardNow } from '../utils/keyboard.js'
 import SearchField from '../components/SearchField/SearchField.jsx'
+import DaySection from '../components/DaySection/DaySection.jsx'
+import { groupByDay } from '../utils/days.js'
 
 // Keep in sync with the .group-layout breakpoint in index.css.
 const WIDE_QUERY = '(min-width: 1180px)'
-
-// A row's date under its month heading: the weekday and day ("Sat 25").
-const shortDay = raw => {
-  const d = new Date(raw)
-  if (isNaN(d)) return raw
-  return `${d.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })} ${d.getUTCDate()}`
-}
 
 export default function GroupDetailPage() {
   useTheme() // the charts' colours follow the theme (utils/categoryColours.js)
@@ -363,19 +358,7 @@ export default function GroupDetailPage() {
     setDebouncedKeyword('')
   }
 
-  // The list by month: "November", or "October 2025" for another year.
-  const thisYear = new Date().getFullYear()
-  const months = []
-  for (const e of expenses) {
-    const d = e.date ? new Date(`${e.date.slice(0, 10)}T12:00:00`) : null
-    const key = d ? `${d.getFullYear()}-${d.getMonth()}` : 'none'
-    if (months.at(-1)?.key !== key) {
-      const label = !d ? 'No date'
-        : d.toLocaleDateString(undefined, d.getFullYear() === thisYear ? { month: 'long' } : { month: 'long', year: 'numeric' })
-      months.push({ key, label, items: [] })
-    }
-    months.at(-1).items.push(e)
-  }
+  const days = groupByDay(expenses, e => e.date?.slice(0, 10) || '')
 
   // Who my balance is settled with: my payments in the group's settlement
   // plan, with what each one is (`settle`: positive = they pay me).
@@ -587,11 +570,10 @@ export default function GroupDetailPage() {
                 ? <EmptyState compact art={false} title="Nothing matches"
                     action={<button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>Clear search and filters</button>} />
                 : <EmptyState compact title="No expenses yet">Add the first one with the + button.</EmptyState>
-            ) : months.map(month => (
-              <section key={month.key} className="expense-month">
-              <div className="section-label">{month.label}</div>
+            ) : days.map(([day, items]) => (
+              <DaySection key={day} day={day}>
               <List>
-                {month.items.map(e => {
+                {items.map(e => {
                   const mine = e.paidByUserId === currentUser.id
                   const sub = e.isSettlement ? (mine ? 'you settled up' : e.shareAmount != null && `you received ${formatCurrency(e.shareAmount, e.currencyIso)}`)
                     : e.isTransfer ? (mine ? 'you transferred' : e.shareAmount != null && 'transferred to you')
@@ -604,7 +586,7 @@ export default function GroupDetailPage() {
                       tint={e.isTransfer || e.isSettlement ? null : e.categoryColour}
                       iconStyle={moneyTile(e)}
                       title={e.description}
-                      meta={<>{e.paidByName ? `Paid by ${e.paidByName}` : 'Paid by —'}{e.date ? ` · ${shortDay(e.date)}` : ''}</>}
+                      meta={`Paid by ${e.paidByName || '—'}`}
                       aside={<>
                         <span className="list-row-amt">{formatCurrency(e.amount, e.currencyIso)}</span>
                         {sub && <span className="list-row-sub">{sub}</span>}
@@ -613,7 +595,7 @@ export default function GroupDetailPage() {
                   )
                 })}
               </List>
-              </section>
+              </DaySection>
             ))}
 
             {hasMore && (

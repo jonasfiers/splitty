@@ -14,6 +14,8 @@ import { waitAtMost } from '../utils/pageGate.jsx'
 import { swrOne } from '../utils/cache.js'
 import Icon from '../components/Icon/Icon.jsx'
 import { tripIcon } from '../utils/icons.js'
+import { dayKey, groupByDay } from '../utils/days.js'
+import DaySection from '../components/DaySection/DaySection.jsx'
 
 const PAGE = 50
 // Nothing chosen means everything: tapping the active chip again clears it.
@@ -26,23 +28,6 @@ const ACTIONS = [
   { key: 'edited', label: 'Edited' },
   { key: 'deleted', label: 'Deleted' },
 ]
-
-const dayKey = ts => {
-  const d = new Date(ts)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-function dayLabel(key) {
-  const today = dayKey(Date.now())
-  const yesterday = dayKey(Date.now() - 86400000)
-  if (key === today) return 'Today'
-  if (key === yesterday) return 'Yesterday'
-  const d = new Date(`${key}T12:00:00`)
-  return d.toLocaleDateString('en-GB', {
-    weekday: 'short', day: 'numeric', month: 'short',
-    ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
-  })
-}
 
 const timeLabel = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
@@ -89,15 +74,7 @@ export default function ActivityPage() {
     [activities, context, action, scope],
   )
 
-  const days = useMemo(() => {
-    const byDay = new Map()
-    for (const a of filtered.slice(0, shown)) {
-      const key = dayKey(a.timestamp)
-      if (!byDay.has(key)) byDay.set(key, [])
-      byDay.get(key).push(a)
-    }
-    return [...byDay]
-  }, [filtered, shown])
+  const days = useMemo(() => groupByDay(filtered.slice(0, shown), a => dayKey(a.timestamp)), [filtered, shown])
 
   const week = useMemo(() => {
     const since = Date.now() - 7 * 86400000
@@ -201,8 +178,7 @@ export default function ActivityPage() {
   ) : (
     <>
       {days.map(([key, items]) => (
-        <section key={key} className="act-day">
-          <div className="section-label act-day-label">{dayLabel(key)}</div>
+        <DaySection key={key} day={key}>
           <div className="card act-day-card">
             {items.map((a, i) => {
               const g = groups.get(a.groupId)
@@ -234,7 +210,7 @@ export default function ActivityPage() {
               )
             })}
           </div>
-        </section>
+        </DaySection>
       ))}
       {filtered.length > shown && (
         <button className="btn btn-secondary btn-block load-more" onClick={() => setShown(n => n + PAGE)}>
