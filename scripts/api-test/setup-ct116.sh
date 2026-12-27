@@ -16,7 +16,7 @@ After=network.target
 ExecStart=/usr/local/bin/splitty-test-neo4j console
 Restart=no
 TimeoutStopSec=60
-MemoryMax=800M
+MemoryMax=1050M
 UNIT
 systemctl daemon-reload
 ENV=/etc/splitty-api-test.env
